@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-          - os: windows-latest
+          - os: windows-2022  # not -latest or -2025: their VS 2026 compiler rejects espeak-ng headers inside sherpa-onnx (C7780 __has_include_next)
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

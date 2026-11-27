@@ -58,7 +58,7 @@ jobs:
             asset: Agent-HSP-macOS.dmg
             type: application/x-apple-diskimage
             pattern: desktop/target/release/bundle/dmg/*.dmg
-          - os: windows-latest
+          - os: windows-2022  # not -latest or -2025: their VS 2026 compiler rejects espeak-ng headers inside sherpa-onnx (C7780 __has_include_next)
             args: --bundles nsis --features nemotron
             asset: Agent-HSP-Windows-setup.exe
             type: application/vnd.microsoft.portable-executable
