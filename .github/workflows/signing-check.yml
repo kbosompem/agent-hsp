@@ -1,0 +1,54 @@
+name: signing-check
+
+# Proves the six Apple secrets work without building a release: imports the
+# Developer ID certificate, signs a tiny program with the hardened runtime,
+# and notarizes it. Run it after changing any APPLE_* secret.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [signing-check]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - name: Import certificate
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          KC="$RUNNER_TEMP/check.keychain-db"; KCPW="$(uuidgen)"
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/c.p12"
+          security import "$RUNNER_TEMP/c.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/c.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KCPW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" login.keychain-db
+          security find-identity -v -p codesigning "$KC"
+          security find-identity -v -p codesigning "$KC" | grep -F "\"$IDENTITY\"" \
+            || { echo "::error::APPLE_SIGNING_IDENTITY does not match the certificate"; exit 1; }
+      - name: Sign a test program
+        env:
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          printf 'int main(void){return 0;}\n' > hello.c
+          clang -o hello hello.c
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" hello
+          codesign --verify --strict --verbose=2 hello
+          ditto -c -k hello hello.zip
+      - name: Notarize
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          xcrun notarytool submit hello.zip --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --wait --timeout 15m | tee out.txt
+          grep -q "status: Accepted" out.txt

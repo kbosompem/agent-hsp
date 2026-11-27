@@ -79,6 +79,40 @@ The Anagkazo website (https://anagkazo.app/hsp.html) links to `downloads.anagkaz
 
 Publishing starts `.github/workflows/publish-downloads.yml`. It copies that version's installers to `downloads.anagkazo.app/agent-hsp/latest/`, rewrites `agent-hsp/latest.json` (version, date, links) and `agent-hsp/latest.js` (the same data as a script; the Anagkazo page loads it to show the version number) and clears the CloudFront cache for all of them. A pre-release does not move the latest links.
 
+## Code signing (macOS)
+
+The macOS installer is signed with a Developer ID certificate and notarized by Apple, so Gatekeeper opens it without a warning. For now the certificate is on Kay's personal Apple Developer account; moving to a company account later only means replacing the six secrets below.
+
+The release workflow reads these repository secrets. If `APPLE_CERTIFICATE` or `APPLE_SIGNING_IDENTITY` is missing, the build still runs but the installer is unsigned.
+
+| Secret | What it is |
+|---|---|
+| `APPLE_CERTIFICATE` | The Developer ID Application certificate and private key, exported as a `.p12` file, base64-encoded |
+| `APPLE_CERTIFICATE_PASSWORD` | The password chosen when exporting the `.p12` |
+| `APPLE_SIGNING_IDENTITY` | The certificate's full name, e.g. `Developer ID Application: Jane Doe (ABCDE12345)` |
+| `APPLE_ID` | The Apple Account email that owns the developer membership |
+| `APPLE_PASSWORD` | An app-specific password for that account (account.apple.com, Sign-In and Security), not the real password |
+| `APPLE_TEAM_ID` | The 10-character team ID from developer.apple.com, Membership details |
+
+To set them up:
+
+1. In Xcode, Settings, Accounts, select the team, Manage Certificates, click +, choose **Developer ID Application**. Only the account holder can create one.
+2. In Keychain Access, My Certificates, right-click the new certificate, Export, save as `DeveloperID.p12` with a password.
+3. Add the secrets:
+
+```bash
+base64 -i DeveloperID.p12 | gh secret set APPLE_CERTIFICATE -R kbosompem/agent-hsp
+gh secret set APPLE_CERTIFICATE_PASSWORD -R kbosompem/agent-hsp
+gh secret set APPLE_SIGNING_IDENTITY -R kbosompem/agent-hsp --body "Developer ID Application: <name> (<team id>)"
+gh secret set APPLE_ID -R kbosompem/agent-hsp
+gh secret set APPLE_PASSWORD -R kbosompem/agent-hsp
+gh secret set APPLE_TEAM_ID -R kbosompem/agent-hsp --body <team id>
+```
+
+Then delete the `.p12` file. Signed builds use `desktop/src-tauri/Entitlements.plist`, which grants microphone access under the hardened runtime. Without it the signed app opens but hears nothing.
+
+To check a downloaded DMG: `spctl -a -vv -t install Agent-HSP-macOS.dmg` should say `accepted` and `source=Notarized Developer ID`.
+
 ## If something goes wrong
 
 - **The build failed.** Fix it on `main`, then move the tag: `git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`, tag again, and push. Delete the old draft release first.
@@ -86,7 +120,7 @@ Publishing starts `.github/workflows/publish-downloads.yml`. It copies that vers
 
 ## Not done yet
 
-- **Code signing.** Installers are unsigned, so Windows SmartScreen and macOS Gatekeeper warn users. Signing needs an Apple Developer ID (with notarization) and a Windows code-signing certificate, stored as GitHub secrets. Tracked in GitHub issue #18.
+- **Windows code signing.** The Windows installer is unsigned, so SmartScreen warns users. Tracked in GitHub issue #18.
 - **Intel Macs.** `macos-latest` builds for Apple Silicon only. A universal build needs `--target universal-apple-darwin` and both Rust targets installed.
 - **Auto-update.** Not set up. Users download each new version by hand.
 - **Tests in CI.** Neither workflow runs `cargo test` or `tsc` yet. Adding them to `build.yml` is a good first contribution.
