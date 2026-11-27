@@ -37,7 +37,7 @@ jobs:
         if: steps.index-cache.outputs.cache-hit != 'true'
         working-directory: scripts/verse-index
         run: |
-          npm ci
+          npm ci --onnxruntime-node-install-cuda=skip
           node build.js
       # Native libraries for the Nemotron speech engine (sherpa-onnx), built
       # from the pinned commit in scripts/sherpa/build.sh. Slow, so cached.
