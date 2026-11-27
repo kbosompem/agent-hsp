@@ -6,8 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-26
+
 ### Added
 
+- The macOS installer is signed with an Apple Developer ID and notarized by Apple, so it opens without the "Open Anyway" step in Privacy & Security. The Windows installer is not signed yet.
 - The same verse in two translations at once, side by side or one above the other. On the Live page, under Translation, choose a second translation ("With BSB") and the layout; every verse then shows in both. A service reading follows that choice, or has its own (another second translation, none, or the other layout). With two translations on a slide, "as many as fit" puts half as many verses on each slide.
 
 - The screen follows a reading into the next verse whichever Bible the preacher reads from: the translations on screen, the KJV, and the NLT or NASB when imported. With a single verse up it moves when he starts the next verse (finishing a verse and then talking about it does not move it); in a range it moves as before, when he finishes the slide. On 2026-11-01 Romans 4:20 was read from the NLT and never followed, so "next verse" showed 20 instead of 21.
@@ -179,7 +182,8 @@ First version, released as "AMC Preso".
 - Light and dark console themes.
 - GitHub Actions workflow that builds macOS and Windows installers on every push to `main`.
 
-[Unreleased]: https://github.com/kbosompem/agent-hsp/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/kbosompem/agent-hsp/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/kbosompem/agent-hsp/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/kbosompem/agent-hsp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/kbosompem/agent-hsp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kbosompem/agent-hsp/compare/v0.1.0...v0.2.0
