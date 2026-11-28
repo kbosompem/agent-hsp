@@ -156,6 +156,25 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+      # Tauri notarizes the app inside the DMG but not the DMG itself, so
+      # `spctl -t install` rejects the download. Notarize and staple the DMG
+      # too, then replace the copy tauri-action already attached.
+      - name: Notarize and staple the DMG (macOS)
+        if: runner.os == 'macOS' && env.APPLE_ID != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DMG=$(ls ${{ matrix.pattern }})
+          xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --wait --timeout 30m | tee notary.txt
+          grep -q "status: Accepted" notary.txt
+          xcrun stapler staple "$DMG"
+          spctl -a -vv -t install "$DMG"
+          # tauri-action uploads with spaces as dots.
+          NAME=$(basename "$DMG" | tr ' ' '.')
+          cp "$DMG" "$RUNNER_TEMP/$NAME"
+          gh release upload "${{ github.ref_name }}" "$RUNNER_TEMP/$NAME" --clobber
       # A second copy under a name that never changes, so websites can link to
       # https://github.com/kbosompem/agent-hsp/releases/latest/download/<asset>
       - name: Attach installer under a fixed name
