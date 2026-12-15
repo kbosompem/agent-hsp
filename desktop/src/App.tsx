@@ -121,8 +121,6 @@ const RECITE_WORDS = 35;
 const RECITE_WINDOW_MS = 30000;
 // A spoken reference is skipped if shown this recently (or still on screen).
 const REF_REPEAT_MS = 30000;
-// A verse named this soon after "the NLT" is shown in the NLT too.
-const VOICE_TR_SAME_BREATH_MS = 4000;
 // With a single verse up, the next verse's opening must be in his last this-many content words.
 const FOLLOW_SINGLE_WORDS = 40;
 // A quote match is not repeated within this window.
@@ -533,10 +531,6 @@ export default function App() {
   // the next verse whichever Bible he holds (2026-11-01: Romans 4:20 read
   // from the NLT was never followed).
   const followNextRef = useRef<{ from: string; next: VerseHit; cur: string[]; nxt: string[] } | null>(null);
-  // A translation asked for from the pulpit ("the NLT"): only for the verse
-  // on screen; the next verse is back in the operator's translation (Kay,
-  // 2026-11-01). `label` is the verse it applies to.
-  const voiceTrRef = useRef<{ id: string; label: string | null; at: number } | null>(null);
 
   function sync() {
     if (dirtyRef.current) return;
@@ -574,20 +568,10 @@ export default function App() {
     let h = hit;
     undoRef.current = { before: slideRef.current, label: h.label, at: Date.now() };
     const ref = h.reference;
-    // A verse named in the same breath as a translation request ("the NLT of
-    // John 3:16") is shown in it; any other new verse ends the request,
-    // including one reached by following the reading or by "next verse".
-    const vt = voiceTrRef.current;
-    let tr = trIdRef.current;
-    if (vt && vt.label !== h.label) {
-      if (trigger && Date.now() - vt.at < VOICE_TR_SAME_BREATH_MS) {
-        vt.label = h.label;
-        tr = vt.id;
-        h = (await inTranslation(h, vt.id).catch(() => null)) ?? h;
-      } else {
-        voiceTrRef.current = null;
-      }
-    }
+    const tr = trIdRef.current;
+    // A card or history entry found before the translation changed shows in
+    // the one in use now.
+    h = (await inTranslation(h, tr).catch(() => null)) ?? h;
     // A single verse inside the range on screen: jump there and keep following.
     const seqr = seqRef.current;
     if (seqr && ref && ref.verse && !ref.end_verse) {
@@ -1002,7 +986,6 @@ export default function App() {
   }
 
   function changeTr(id: string) {
-    voiceTrRef.current = null;
     setTrId(id);
     trIdRef.current = id;
   }
@@ -1975,8 +1958,7 @@ export default function App() {
       lastTrAt.current = now;
       const tr = findLoaded(want.code, translationsRef.current);
       if (tr) {
-        // Asking for the usual translation after "the NLT" brings it back.
-        if (tr.id !== trIdRef.current || voiceTrRef.current) void showOnceIn(tr.id, tr.name);
+        if (tr.id !== trIdRef.current) void showIn(tr.id, tr.name);
       } else {
         setMicStatus(
           want.name + " is not loaded. Import it in Quick verse; copyrighted translations cannot ship with the app."
@@ -2147,22 +2129,27 @@ export default function App() {
     });
   }
 
-  /** A translation asked for from the pulpit: this verse only (voiceTrRef). */
-  async function showOnceIn(id: string, name: string) {
+  /** A translation asked for from the pulpit ("the NLT") is used from then
+   *  on, as if chosen on the Live page, and the passage on screen changes to
+   *  it. It used to be for one verse only: 2026-12-13, he asked for the NLT
+   *  at 1 Kings 18:21, then read 1 Timothy 6, Proverbs 28:20 and all of
+   *  2 Kings 5 from it while the screen went back to the KJV (Kay). */
+  async function showIn(id: string, name: string) {
     const cur = isVerseSlide(slideRef.current?.kind) ? lastVerse.current : null;
-    const back = id === trIdRef.current;
-    const vt = { id, label: cur?.label ?? null, at: Date.now() };
-    voiceTrRef.current = back ? null : vt;
-    const base = translationsRef.current.find((t) => t.id === trIdRef.current);
-    setMicStatus(back ? name : name + " for this verse. The next one is back in " + (base?.abbrev || base?.name || "the usual translation") + ".");
+    changeTr(id);
+    setMicStatus(name + " from now on. Change it under Translation on the Live page.");
     if (!cur) return;
     const h = await inTranslation(cur, id).catch(() => null);
     if (!h || lastVerse.current !== cur) return;
-    vt.label = h.label;
-    // The same verse in other words: no new undo step, history entry or
-    // summary line, only the slide.
+    // The same passage in other words: no new undo step, history entry or
+    // summary line, only the slides.
     const seqr = seqRef.current;
-    if (seqr && seqr.slides[seqr.idx] === cur) seqr.slides[seqr.idx] = h;
+    if (seqr && seqr.slides[seqr.idx] === cur) {
+      const all = await Promise.all(seqr.slides.map((x) => inTranslation(x, id).catch(() => null)));
+      if (lastVerse.current !== cur || seqRef.current !== seqr) return;
+      seqr.slides = seqr.slides.map((x, i) => all[i] ?? x);
+      seqr.slides[seqr.idx] = h;
+    }
     const s = await putVerse(h);
     setSlide(s);
     slideRef.current = s;

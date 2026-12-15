@@ -11,6 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - On a Mac, a microphone chosen by name (not the system default) kept recording after Stop, and after a lost-and-found USB device came back. The next Listen then had two copies feeding it. On 2026-12-13, Listen at 12:28 and again at 12:31 wrote every sound twice: the 56-minute service was saved as 112 minutes, and the speech model heard stuttering audio all service, so most verses were missed, late or wrong. A stopped microphone now really stops.
 - If sound arrives faster or slower than real time (more than 10% fast or 15% slow over 30 seconds), the operator is told to press Stop, then Listen, and the log records it.
 
+### Changed
+
+- A translation asked for from the pulpit ("give me the NLT") stays for the rest of the service, as if chosen under Translation on the Live page, which now shows it. The passage on screen changes to it, all of a range included, and so does every verse after it, until another translation is asked for or chosen. It used to be for one verse only: on 2026-12-13 he asked for the NLT at 1 Kings 18:21, then read 1 Timothy 6, Proverbs 28:20 and all of 2 Kings 5 from it while the screen went back to the KJV. The app still starts in the KJV.
+
 ## [0.3.2] - 2026-11-26
 
 ### Added
