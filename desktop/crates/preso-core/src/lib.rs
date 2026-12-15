@@ -1456,6 +1456,15 @@ fn parse_refs_impl(
         if !VERSE_WORDS.contains(t) {
             continue;
         }
+        // Not after "chapter six": the chapter was heard, and it is not 119
+        // ("First Timothy chapter six verse ninety ten" put up Psalm 119:90
+        // for 1 Timothy 6:9-10, 2026-12-13).
+        let named_chapter = (0..i).rev().take(4).any(|j| {
+            CHAPTER_WORDS.contains(&tokens[j]) && parse_num_seq(&tokens, j + 1).map_or(false, |(c, _)| c != 119)
+        });
+        if named_chapter {
+            continue;
+        }
         if let Some((v, _)) = verse_number(&tokens, i + 1) {
             if v > MAX_VERSES_OUTSIDE_PSALM_119 && !refs.iter().any(|r| r.verse == Some(v)) {
                 push!(valid_ref_books(books, PSALMS, 119, Some(v), None), i);
@@ -1483,6 +1492,8 @@ fn rewrite_tokens(norm: &str) -> Vec<String> {
             "1st" => out.push("first".into()),
             "2nd" => out.push("second".into()),
             "3rd" => out.push("third".into()),
+            // Whisper's spelling of Timothy (2026-12-13).
+            "timothee" | "timothe" => out.push("timothy".into()),
             _ => {
                 let b = t.as_bytes();
                 if b.len() >= 2
@@ -1785,6 +1796,20 @@ impl Default for LiveLookup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sunday_2026_12_13_references() {
+        // A misheard verse number after a named chapter is not Psalm 119.
+        assert_eq!(refs("First Timothy chapter six verse ninety ten What does it say"), Vec::<String>::new());
+        assert_eq!(refs("First Timothee chapter 6 verse 9 to 10."), vec!["1 Timothy 6:9-10"]);
+        assert_eq!(refs("Exodus chapter twenty verse three to five Exodus the book of Exodus"), vec!["Exodus 20:3-5"]);
+        assert_eq!(refs("Let's read Deuteronomy chapter 6 verse 5."), vec!["Deuteronomy 6:5"]);
+        assert_eq!(refs("Proverbs twenty eight twenty"), vec!["Proverbs 28:20"]);
+        assert_eq!(refs("Second Kings chapter five verse twenty to twenty seven"), vec!["2 Kings 5:20-27"]);
+        assert_eq!(refs("First, Corinthians 10, verse 21."), vec!["1 Corinthians 10:21"]);
+        // Psalm 119 itself still works with its chapter named.
+        assert_eq!(refs("Psalm chapter 119 verse 105"), vec!["Psalm 119:105"]);
+    }
 
     fn refs(text: &str) -> Vec<String> {
         engine()
