@@ -11,18 +11,44 @@ export const LIST_GAP_MS = 8000;
 /** A new list after this long replaces the old one instead of adding to it. */
 export const LIST_STALE_MS = 5 * 60 * 1000;
 
-export type Named = { label: string; reference: Ref | null; at: number };
+/** A reference as it was named: when, and in which speech segment. */
+export type Named = { label: string; reference: Ref | null; at: number; seg: number };
+
+/** What was said around the new reference. */
+export type Heard = {
+  /** He read from the first one since it went up. */
+  readSince: boolean;
+  /** Words in the new reference's line, other than references themselves. */
+  otherWords: number;
+  /** The line corrects itself: "sorry", "I mean", "rather". */
+  correction: boolean;
+};
+
+/** Words that leave a line a bare reference: "and", "turn to", "verse". */
+export const LIST_MAX_OTHER_WORDS = 6;
+const CORRECTION = /\b(?:sorry|i mean|rather|correction|my bad|not that|no no)\b/i;
+
+/** Does the line correct itself? */
+export function isCorrection(text: string): boolean {
+  return CORRECTION.test(text);
+}
 
 /**
  * Is `next` another reading in a list started by `prev`, rather than a move
- * or a correction? Not when it comes too late, when he has read from `prev`
- * since it went up, when it is the same verse in another book (a
- * correction: John 18:21 then 1 Kings 18:21, 2026-12-13), or when it follows
- * on in the same chapter (verse 16 then verse 17 is reading on).
+ * or a correction? A list is named in one breath ("John 3:16, Romans 10:9
+ * and Ephesians 2:8"), or in the next sentence when that sentence is little
+ * more than the reference. Not when it comes too late, when he has read
+ * from `prev` since it went up, when the line corrects itself ("Romans 6:5,
+ * I mean 8:5"), when it is the same verse in another book (John 18:21 then
+ * 1 Kings 18:21, 2026-12-13), or when it follows on in the same chapter
+ * (verse 16 then verse 17 is reading on).
  */
-export function continuesList(prev: Named, next: Named, readSince: boolean): boolean {
-  if (next.label === prev.label || readSince) return false;
+export function continuesList(prev: Named, next: Named, heard: Heard): boolean {
+  if (next.label === prev.label || heard.readSince || heard.correction) return false;
   if (next.at - prev.at > LIST_GAP_MS || next.at < prev.at) return false;
+  const sameBreath = next.seg === prev.seg;
+  const nextBreath = next.seg === prev.seg + 1 && heard.otherWords <= LIST_MAX_OTHER_WORDS;
+  if (!sameBreath && !nextBreath) return false;
   const a = prev.reference;
   const b = next.reference;
   if (!a || !b || a.verse == null || b.verse == null) return false;

@@ -55,7 +55,7 @@ import { FIT_CHARS, PerSlide, Second, combine, groupVerses, isVerseSlide, pairSl
 import { AgendaItem, ItemBackground, ItemSlide, Library, Song, emptyLibrary, parseLibrary } from "./lib/library";
 import { QUOTE_MIN_NEW, QUOTE_SYSTEM, parseQuote, quoteMessage } from "./lib/quotecheck";
 import { calledVerses, contentWords, dictionaryQuery, findLoaded, hasBookName, hasReferenceWords, hspCommand, isClearCommand, namesReference, nextCommand, normalizeSpeech, opensWithNext, spokenNumber, readPast, readingOverlap, startsNext, translationRequest } from "./lib/voice";
-import { LIST_STALE_MS, Named, addToList, continuesList, nextInList, nextReadingCommand } from "./lib/readings";
+import { LIST_STALE_MS, Named, addToList, continuesList, isCorrection, nextInList, nextReadingCommand } from "./lib/readings";
 
 type VerseHit = {
   label: string;
@@ -84,7 +84,8 @@ type Card = {
   replaces?: string;
 };
 
-type TrLine = { text: string; labels: string[] };
+/** A transcript line; `seg` is the speech segment it came from. */
+type TrLine = { text: string; labels: string[]; seg?: number };
 
 /** A sentence the preacher quoted from an imported book (preso-core books.rs). */
 type BookQuote = { book: string; chapter: string; text: string; passage: number; run: number; weight: number };
@@ -133,9 +134,6 @@ const CALLED_AHEAD = 12;
 const STRETCH_VERSE_MS = 120000;
 const STRETCH_QUIET_MS = 60000;
 const STRETCH_WORDS = 30;
-// A listed reading heard again this soon is the same utterance (a final
-// after its partials), not him naming it again.
-const LIST_ECHO_MS = 15000;
 // "Find it in the dictionary" means the word asked about or spelled this recently.
 const DICT_RECALL_MS = 60000;
 // The same word is not defined again on screen within this window.
@@ -473,11 +471,11 @@ export default function App() {
   // Readings named in a row (lib/readings.ts): the list on the Live page,
   // each one's hit, wording in the translations he may read from, and when it
   // was listed; the last reference named; the list item last on screen.
-  const listRef = useRef<{ labels: string[]; hits: Record<string, VerseHit>; texts: Record<string, string[]>; listedAt: Record<string, number>; at: number }>({
+  const listRef = useRef<{ labels: string[]; hits: Record<string, VerseHit>; texts: Record<string, string[]>; listedSeg: Record<string, number>; at: number }>({
     labels: [],
     hits: {},
     texts: {},
-    listedAt: {},
+    listedSeg: {},
     at: 0,
   });
   const lastNamedRef = useRef<(Named & { hit: VerseHit }) | null>(null);
@@ -1940,13 +1938,17 @@ export default function App() {
   function queueHits(found: VerseHit[], line: TrLine, replaces?: VerseHit) {
     const now = Date.now();
     const listed: VerseHit[] = [];
+    const lseg = line.seg ?? utteranceSeg();
+    // The line's words other than its references, for telling a list from talk.
+    const otherWords = contentWords(line.text.replace(/\d+/g, " ")).filter((w) => !hasBookName(w) && !/^(verse|chapter|turn|read|let)/.test(w)).length;
+    const correction = isCorrection(line.text);
     for (const h of found) {
       const L = listRef.current;
-      // Heard again in the same breath it was listed (the final after its partials): nothing new.
-      if (L.listedAt[h.label] && now - L.listedAt[h.label] < LIST_ECHO_MS) continue;
+      // Heard again in the utterance that listed it (the final after its partials): nothing new.
+      if (L.listedSeg[h.label] !== undefined && L.listedSeg[h.label] === lseg) continue;
       const prev = lastNamedRef.current;
-      const named = { label: h.label, reference: h.reference, at: now };
-      if (!replaces && !L.hits[h.label] && prev && continuesList(prev, named, lastReadAt.current > prev.at)) {
+      const named = { label: h.label, reference: h.reference, at: now, seg: lseg };
+      if (!replaces && !L.hits[h.label] && prev && continuesList(prev, named, { readSince: lastReadAt.current > prev.at, otherWords, correction })) {
         if (!listed.length && !L.hits[prev.label]) listed.push(prev.hit);
         listed.push(h);
         lastNamedRef.current = { ...named, hit: h };
@@ -1958,7 +1960,7 @@ export default function App() {
       if (lastVerse.current && lastVerse.current.label === h.label && isVerseSlide(slideRef.current?.kind)) continue;
       if (cardsRef.current.some((c) => c.label === h.label && c.status === "pending")) continue;
       shownRef.current[h.label] = now;
-      if (h.reference?.verse != null) lastNamedRef.current = { label: h.label, reference: h.reference, at: now, hit: h };
+      if (h.reference?.verse != null) lastNamedRef.current = { label: h.label, reference: h.reference, at: now, seg: lseg, hit: h };
       line.labels.push(h.label);
       // Under Hold cards pile up; keep the newest few.
       if (cardsRef.current.length >= 8) cardsRef.current.shift();
@@ -1974,7 +1976,7 @@ export default function App() {
       });
       if (replaces && h.reference?.book === replaces.reference?.book) replaces = undefined;
     }
-    if (listed.length) addList(listed);
+    if (listed.length) addList(listed, lseg);
     if (found.length) sync();
   }
 
@@ -2014,8 +2016,13 @@ export default function App() {
     setMicStatus("Definition up: " + def.word + ". Any new verse takes over.");
   }
 
+  /** The speech segment being handled: a partial's, or the final's (onTranscript resets partialRef first). */
+  function utteranceSeg(): number {
+    return partialRef.current.seg >= 0 ? partialRef.current.seg : finalSegRef.current;
+  }
+
   /** Readings named in a row go on the list; the first stays up, the rest wait. */
-  function addList(hits: VerseHit[]) {
+  function addList(hits: VerseHit[], seg: number) {
     const now = Date.now();
     const L = listRef.current;
     if (now - L.at > LIST_STALE_MS) clearList();
@@ -2024,7 +2031,7 @@ export default function App() {
     M.labels = addToList(M.labels, hits.map((h) => h.label));
     for (const h of hits) {
       M.hits[h.label] = h;
-      M.listedAt[h.label] = now;
+      M.listedSeg[h.label] = seg;
       const ids = readingTranslations();
       void textsIn(h, ids).then((t) => {
         if (listRef.current === M) M.texts[h.label] = t;
@@ -2036,7 +2043,7 @@ export default function App() {
   }
 
   function clearList() {
-    listRef.current = { labels: [], hits: {}, texts: {}, listedAt: {}, at: 0 };
+    listRef.current = { labels: [], hits: {}, texts: {}, listedSeg: {}, at: 0 };
     listCurRef.current = null;
     sync();
   }
@@ -2066,7 +2073,7 @@ export default function App() {
     if (!cleaned || isJunk(cleaned)) return;
     extractSermonStructure(cleaned);
     // Verses already fired from this segment's partials belong to this line.
-    const line: TrLine = { text: cleaned, labels: carried.slice() };
+    const line: TrLine = { text: cleaned, labels: carried.slice(), seg: finalSegRef.current };
     transcriptRef.current.push(line);
     if (listeningRef.current) aiLinesRef.current.push({ at: Date.now(), text: cleaned });
     if (transcriptRef.current.length > 200) transcriptRef.current.shift();
@@ -2296,7 +2303,7 @@ export default function App() {
       live && cur.fired.includes(live.label) && !said.has(live.label) && Date.now() - verseShownAt.current <= SWAP_MS
         ? live
         : undefined;
-    const line: TrLine = { text: cleaned, labels: [] };
+    const line: TrLine = { text: cleaned, labels: [], seg };
     queueHits(fresh, line, replaces);
     if (replaces && cardsRef.current.some((c) => c.replaces === replaces.label && c.status === "pending")) {
       cur.out.add(replaces.label);
@@ -2389,7 +2396,10 @@ export default function App() {
     rawRef.current.push(text);
     if (rawRef.current.length > 60) rawRef.current.shift();
     diagRef.current = "native " + ms + " ms · " + trimWords(text, 8);
-    if (isJunk(text)) {
+    // "14." or "18, 19, 20" alone is a verse called out while a passage is
+    // up (matchCommand), though it is junk anywhere else.
+    const calledOut = /^[\d\s.,;-]+$/.test(text.trim()) && isVerseSlide(slideRef.current?.kind);
+    if (isJunk(text) && !calledOut) {
       sync();
       return;
     }
