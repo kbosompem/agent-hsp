@@ -126,6 +126,12 @@ const FOLLOW_SINGLE_WORDS = 40;
 // A verse number called out may be this far ahead of the screen (2026-12-13:
 // he called 12, 14, 16 and 20 while 2 Kings 5 was read for him).
 const CALLED_AHEAD = 12;
+// A teaching stretch puts the sermon summary up in place of a verse: the
+// verse has been up this long, he has not read from it for this long, and he
+// is still talking (this many words in that time). Any new verse takes over.
+const STRETCH_VERSE_MS = 120000;
+const STRETCH_QUIET_MS = 60000;
+const STRETCH_WORDS = 30;
 // A quote match is not repeated within this window.
 const QUOTE_REPEAT_MS = 180000;
 
@@ -452,6 +458,10 @@ export default function App() {
   const slideRef = useRef<Slide | null>(null);
   const lastVerse = useRef<VerseHit | null>(null);
   const verseShownAt = useRef(0);
+  // When he last read from the verse on screen, and the verse the summary
+  // last took over from (it does that once per verse).
+  const lastReadAt = useRef(0);
+  const stretchFor = useRef<string | null>(null);
   const seq = useRef(1);
   const shownRef = useRef<Record<string, number>>({});
   // The last swap (misheard verse taken down for the one shown in its place),
@@ -957,7 +967,7 @@ export default function App() {
     return titleFor(stRef.current, transcriptRef.current.map((l) => l.text));
   }
 
-  async function emitSummary() {
+  async function emitSummary(why?: string) {
     const ai = aiRef.current.summary;
     const data: SummaryData =
       ai && ai.points.length ? { points: ai.points.slice(0, 4).map((p) => ({ text: p.point, verses: p.verses.slice(0, 4) })) } : buildSummary();
@@ -973,6 +983,29 @@ export default function App() {
     });
     setSlide(s);
     slideRef.current = s;
+    if (why) setMicStatus("Summary up: " + why + ". Any new verse takes over.");
+  }
+
+  /** A teaching stretch: he has left the verse on screen to teach, so the
+   *  room sees the outline so far instead (Kay, 2026-12-13: the summary never
+   *  showed). Not a range still being read, not under Hold, once per verse. */
+  function stretchCheck() {
+    const cur = lastVerse.current;
+    if (!listeningRef.current || holdRef.current || !cur || !isVerseSlide(slideRef.current?.kind)) return;
+    const seqr = seqRef.current;
+    if (seqr && seqr.idx < seqr.slides.length - 1) return;
+    if (stretchFor.current === cur.label) return;
+    const now = Date.now();
+    if (now - verseShownAt.current < STRETCH_VERSE_MS) return;
+    if (now - Math.max(lastReadAt.current, verseShownAt.current) < STRETCH_QUIET_MS) return;
+    if (cardsRef.current.some((c) => c.status === "pending")) return;
+    const words = aiLinesRef.current.filter((l) => now - l.at <= STRETCH_QUIET_MS).reduce((n, l) => n + l.text.split(/\s+/).length, 0);
+    if (words < STRETCH_WORDS) return;
+    const ai = aiRef.current.summary;
+    if (!(ai && ai.points.length) && !buildSummary().points.length) return;
+    stretchFor.current = cur.label;
+    logEvent("info", "summary up: teaching past " + cur.label);
+    void emitSummary("teaching past " + cur.label);
   }
 
   async function refreshMics() {
@@ -1070,6 +1103,9 @@ export default function App() {
       // An empty outline never replaces a real one.
       if (got.points.length || !a.summary?.points.length) a.summary = got;
       a.error = "";
+      // A live summary on screen shows the new outline.
+      const up = slideRef.current;
+      if (got.points.length && up?.kind === "summary" && up.sub === "live" && !holdRef.current) void emitSummary();
     } catch (e) {
       a.error = String(e).replace(/^Error:\s*/, "");
       logEvent("error", "ai summary: " + a.error);
@@ -1660,6 +1696,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listening, llm?.enabled]);
 
+  useEffect(() => {
+    if (!listening) return;
+    const t = setInterval(stretchCheck, 5000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listening]);
+
   function keepListening() {
     askedAtRef.current = Date.now();
     setStillPrompt(null);
@@ -1908,6 +1951,8 @@ export default function App() {
     transcriptRef.current.push(line);
     if (listeningRef.current) aiLinesRef.current.push({ at: Date.now(), text: cleaned });
     if (transcriptRef.current.length > 200) transcriptRef.current.shift();
+    if (isVerseSlide(slideRef.current?.kind) && lastVerse.current && readingOverlap(cleaned, lastVerse.current.text) >= 0.3)
+      lastReadAt.current = Date.now();
     noteFromLine(stRef.current, cleaned);
     sync();
     if (!find) return;

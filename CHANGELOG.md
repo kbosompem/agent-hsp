@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- The sermon summary goes up on its own in a teaching stretch: when the verse on screen has been up two minutes, he has not read from it for a minute, and he is still talking. Once per verse, never under Hold or in a range still being read; any new verse takes over, and with the AI summary on the slide updates with the AI's outline. On 2026-12-13 the summary never showed, through seven minutes of stories after Proverbs 28:20 and the recap at the end. (A 60-second version was removed in 0.2 because it cut in while he was still on the verse; this one waits until he has stopped reading from it.)
+
 ### Fixed
 
 - On a Mac, a microphone chosen by name (not the system default) kept recording after Stop, and after a lost-and-found USB device came back. The next Listen then had two copies feeding it. On 2026-12-13, Listen at 12:28 and again at 12:31 wrote every sound twice: the 56-minute service was saved as 112 minutes, and the speech model heard stuttering audio all service, so most verses were missed, late or wrong. A stopped microphone now really stops.
