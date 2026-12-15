@@ -334,6 +334,40 @@ pub fn downmix(data: &[f32], channels: usize) -> Vec<f32> {
 /// the USB connection dropped). On 2026-10-25 the C-Media USB input vanished
 /// at 12:52 and the console said "Listening" over silence for 46 minutes.
 const INPUT_LOST_MS: u64 = 3000;
+/// Audio is checked against the clock over windows this long; outside these
+/// bounds the operator is warned (a stream left running doubles the audio).
+const RATE_WINDOW_MS: u64 = 30_000;
+const RATE_HIGH: f64 = 1.1;
+const RATE_LOW: f64 = 0.85;
+
+/// A capture stream that really stops when dropped. cpal 0.15's macOS stream
+/// keeps a clone of itself in its disconnect listener, so dropping it never
+/// stops the audio unit: every Stop then Listen, and every reconnect, left the
+/// old stream feeding the buffer and the recording. 2026-12-13: Listen at
+/// 12:28 and again at 12:31 wrote every block twice, 56 minutes became 112,
+/// and the speech model heard stuttering audio all service. `live` turns the
+/// callback into a no-op even if the audio unit keeps calling it.
+struct Capture {
+    stream: cpal::Stream,
+    live: Arc<AtomicBool>,
+    /// 16 kHz samples this stream has delivered.
+    samples: Arc<AtomicU64>,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.live.store(false, Ordering::SeqCst);
+        let _ = self.stream.pause();
+    }
+}
+
+/// Samples per second of clock over a window, against TARGET_SR: 1.0 is right.
+fn rate_ratio(samples: u64, ms: u64) -> f64 {
+    if ms == 0 {
+        return 1.0;
+    }
+    samples as f64 / (ms as f64 / 1000.0 * TARGET_SR as f64)
+}
 
 fn find_input(host: &cpal::Host, name: Option<&str>) -> Option<cpal::Device> {
     match name {
@@ -354,7 +388,7 @@ fn open_input(
     heard: &Arc<AtomicBool>,
     last_data: &Arc<AtomicU64>,
     t0: std::time::Instant,
-) -> Result<cpal::Stream, String> {
+) -> Result<Capture, String> {
     let cfg = device.default_input_config().map_err(|e| format!("Config error: {}", e))?;
     let sr = cfg.sample_rate().0 as usize;
     let channels = cfg.channels() as usize;
@@ -363,8 +397,14 @@ fn open_input(
     let total = shared.total.clone();
     let heard = heard.clone();
     let last_data = last_data.clone();
+    let live = Arc::new(AtomicBool::new(true));
+    let samples = Arc::new(AtomicU64::new(0));
+    let (live_cb, samples_cb) = (live.clone(), samples.clone());
     let mut resampler = Resampler::new(sr);
     let mut push = move |data: &[f32]| {
+        if !live_cb.load(Ordering::Relaxed) {
+            return;
+        }
         last_data.store(t0.elapsed().as_millis() as u64, Ordering::Relaxed);
         if !heard.load(Ordering::Relaxed) && data.iter().any(|x| *x != 0.0) {
             heard.store(true, Ordering::Relaxed);
@@ -383,6 +423,7 @@ fn open_input(
             }
             total.fetch_add(chunk.len() as u64, Ordering::SeqCst);
         }
+        samples_cb.fetch_add(chunk.len() as u64, Ordering::Relaxed);
         crate::session::audio(&chunk);
     };
     // A lost device is noticed by its silence (INPUT_LOST_MS), which also
@@ -411,8 +452,9 @@ fn open_input(
         _ => return Err("Unsupported sample format.".into()),
     }
     .map_err(|e| format!("Capture error: {}", e))?;
-    stream.play().map_err(|_| "Could not start capture.".to_string())?;
-    Ok(stream)
+    let cap = Capture { stream, live, samples };
+    cap.stream.play().map_err(|_| "Could not start capture.".to_string())?;
+    Ok(cap)
 }
 
 fn spawn_capture(
@@ -443,11 +485,38 @@ fn spawn_capture(
         let _ = app.emit("listen-status", format!("Capturing from {}", name));
         let mut warned = false;
         let mut last_try = std::time::Instant::now();
+        // Where the current rate window started: (ms since t0, samples then).
+        let mut window: Option<(u64, u64)> = None;
+        let mut rate_warned = false;
         loop {
             if !shared.running.load(Ordering::SeqCst) || shared.generation.load(Ordering::SeqCst) != gen {
                 break;
             }
             let now_ms = t0.elapsed().as_millis() as u64;
+            // Only windows with sound arriving throughout count.
+            match (&stream, window) {
+                (Some(s), _) if now_ms.saturating_sub(last_data.load(Ordering::Relaxed)) > 1000 => {
+                    window = Some((now_ms, s.samples.load(Ordering::Relaxed)))
+                }
+                (Some(s), None) => window = Some((now_ms, s.samples.load(Ordering::Relaxed))),
+                (Some(s), Some((w0, n0))) if now_ms - w0 >= RATE_WINDOW_MS => {
+                    let n = s.samples.load(Ordering::Relaxed);
+                    let ratio = rate_ratio(n - n0, now_ms - w0);
+                    if !rate_warned && (ratio > RATE_HIGH || ratio < RATE_LOW) {
+                        rate_warned = true;
+                        let msg = format!(
+                            "Sound from {} is arriving at {:.2}× real time, so the recording and the transcript are wrong. Press Stop, then Listen.",
+                            name, ratio
+                        );
+                        crate::log::error(&msg);
+                        let _ = app.emit("audio-rate", ratio);
+                        let _ = app.emit("listen-status", msg);
+                    }
+                    window = Some((now_ms, n));
+                }
+                (None, _) => window = None,
+                _ => {}
+            }
             if !warned && now_ms >= 3000 && !heard.load(Ordering::Relaxed) && stream.is_some() {
                 warned = true;
                 let _ = app.emit(
@@ -609,7 +678,7 @@ pub fn slice_abs(buf: &[f32], total: u64, start: u64, end: u64) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{downmix, is_prompt_echo, Resampler};
+    use super::{downmix, is_prompt_echo, rate_ratio, Resampler, RATE_HIGH, RATE_LOW};
 
     #[test]
     fn resampling_keeps_time_across_callbacks() {
@@ -637,6 +706,14 @@ mod tests {
         for w in out.windows(2) {
             assert!((w[1] - w[0] - 44100.0 / 16000.0).abs() < 1e-2, "{:?}", w);
         }
+    }
+
+    #[test]
+    fn rate_check_flags_doubled_audio() {
+        assert!((rate_ratio(16000 * 30, 30_000) - 1.0).abs() < 1e-9);
+        assert!(rate_ratio(16000 * 60, 30_000) > RATE_HIGH);
+        assert!(rate_ratio(16000 * 20, 30_000) < RATE_LOW);
+        assert_eq!(rate_ratio(5, 0), 1.0);
     }
 
     #[test]

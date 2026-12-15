@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Fixed
+
+- On a Mac, a microphone chosen by name (not the system default) kept recording after Stop, and after a lost-and-found USB device came back. The next Listen then had two copies feeding it. On 2026-12-13, Listen at 12:28 and again at 12:31 wrote every sound twice: the 56-minute service was saved as 112 minutes, and the speech model heard stuttering audio all service, so most verses were missed, late or wrong. A stopped microphone now really stops.
+- If sound arrives faster or slower than real time (more than 10% fast or 15% slow over 30 seconds), the operator is told to press Stop, then Listen, and the log records it.
+
 ## [0.3.2] - 2026-11-26
 
 ### Added
