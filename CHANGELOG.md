@@ -14,6 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Changed
 
 - A translation asked for from the pulpit ("give me the NLT") stays for the rest of the service, as if chosen under Translation on the Live page, which now shows it. The passage on screen changes to it, all of a range included, and so does every verse after it, until another translation is asked for or chosen. It used to be for one verse only: on 2026-12-13 he asked for the NLT at 1 Kings 18:21, then read 1 Timothy 6, Proverbs 28:20 and all of 2 Kings 5 from it while the screen went back to the KJV. The app still starts in the KJV.
+- "Keep going", "next verse", "next one", "next please" and "go to the next one" move on when they open or close a sentence, even when the reading follows in the same breath with numbers in it ("keep going, yes, and he said he would like 75 pounds of silver" was ignored on 2026-12-13, so 2 Kings 5:22-25 never went up). Said in the middle of a sentence they are talk ("if you read the next verse, take my yoke"). With Deepgram or Nemotron, "keep going" moves as soon as it is heard, before the reader starts, and one sentence never moves the screen twice.
+- A verse number called out while a passage is up goes up when it is ahead of the screen by up to 12 verses, or anywhere in the range on screen: "go to 11", "I said 12, sorry", "18, 15, no, 16", "18, 19, 20" (the last one said). It used to be a bare number up to 3 ahead.
 
 ## [0.3.2] - 2026-11-26
 

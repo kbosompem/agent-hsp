@@ -54,7 +54,7 @@ import Service, { ServiceNav } from "./Service";
 import { FIT_CHARS, PerSlide, Second, combine, groupVerses, isVerseSlide, pairSlide, parsePerSlide, parseSecond, slideHas } from "./lib/verses";
 import { AgendaItem, ItemBackground, ItemSlide, Library, Song, emptyLibrary, parseLibrary } from "./lib/library";
 import { QUOTE_MIN_NEW, QUOTE_SYSTEM, parseQuote, quoteMessage } from "./lib/quotecheck";
-import { bareNumbers, contentWords, findLoaded, hasBookName, hasReferenceWords, hspCommand, isClearCommand, spokenNumber, readPast, readingOverlap, startsNext, translationRequest } from "./lib/voice";
+import { calledVerses, contentWords, findLoaded, hasBookName, hasReferenceWords, hspCommand, isClearCommand, namesReference, nextCommand, normalizeSpeech, opensWithNext, spokenNumber, readPast, readingOverlap, startsNext, translationRequest } from "./lib/voice";
 
 type VerseHit = {
   label: string;
@@ -123,6 +123,9 @@ const RECITE_WINDOW_MS = 30000;
 const REF_REPEAT_MS = 30000;
 // With a single verse up, the next verse's opening must be in his last this-many content words.
 const FOLLOW_SINGLE_WORDS = 40;
+// A verse number called out may be this far ahead of the screen (2026-12-13:
+// he called 12, 14, 16 and 20 while 2 Kings 5 was read for him).
+const CALLED_AHEAD = 12;
 // A quote match is not repeated within this window.
 const QUOTE_REPEAT_MS = 180000;
 
@@ -455,6 +458,12 @@ export default function App() {
   // so a final that brings the misheard verse back swaps back.
   const swapRef = useRef<{ from: string; to: string; at: number } | null>(null);
   const lastCmdAt = useRef(0);
+  // The speech segment a "keep going" already moved the screen in (from its
+  // partials), the one following the reading moved it in, and the segment
+  // of the final being handled: one move per utterance, never two.
+  const nextSegRef = useRef(-1);
+  const followSegRef = useRef(-1);
+  const finalSegRef = useRef(-1);
   // Hold: the AI never changes the projector. Detected verses wait as cards
   // the operator can click. Blackout and Logo turn it on.
   const [held, setHeld] = useState(false);
@@ -1888,7 +1897,9 @@ export default function App() {
     if (found.length) sync();
   }
 
-  function commitLine(text: string, carried: string[] = []) {
+  /** A final line into the transcript and summary; `find` false records it
+   *  without looking for verses (it carried a command that already acted). */
+  function commitLine(text: string, carried: string[] = [], find = true) {
     const cleaned = cleanText(text);
     if (!cleaned || isJunk(cleaned)) return;
     extractSermonStructure(cleaned);
@@ -1899,6 +1910,7 @@ export default function App() {
     if (transcriptRef.current.length > 200) transcriptRef.current.shift();
     noteFromLine(stRef.current, cleaned);
     sync();
+    if (!find) return;
     void detect(cleaned, line);
     void quoteCheck(cleaned);
   }
@@ -1940,11 +1952,18 @@ export default function App() {
       if (once()) void showInBook(Math.max(1, cur.chapter - 1), 1, "go back a chapter");
       return true;
     }
-    // "Twenty one." while a passage is up: the next verse or two he calls out.
+    // A verse number called out while a passage is up ("Twenty one.", "go to
+    // 11", "18, 15, no, 16 sorry"): the last one said, when it is ahead of the
+    // screen, up to CALLED_AHEAD verses or the end of the range on screen.
     const up = isVerseSlide(slideRef.current?.kind) ? cur : null;
     if (up?.verse && !hasBookName(norm)) {
       const last = up.end_verse ?? up.verse;
-      const n = bareNumbers(text).find((x) => x > last && x <= last + 3);
+      const seqr = seqRef.current;
+      const end = seqr?.slides[seqr.slides.length - 1]?.reference;
+      const max = Math.max(last + CALLED_AHEAD, end && end.chapter === up.chapter ? end.end_verse ?? end.verse ?? 0 : 0);
+      const n = calledVerses(text)
+        .filter((x) => x > last && x <= max)
+        .pop();
       if (n) {
         if (once()) void showInBook(up.chapter, n, "go to verse " + n);
         return true;
@@ -1967,10 +1986,12 @@ export default function App() {
     }
     // Navigation phrases yield to a reference in the same sentence.
     const navOnly = !hasReferenceWords(norm);
-    const nextPhrases = ["next verse", "next slide", "next one", "keep going"];
-    // "Next." on its own (or "okay next", "next please").
-    const bareNext = /^(?:ok(?:ay)? |and |the )?next(?: please| one)?$/.test(norm);
-    if (navOnly && (bareNext || nextPhrases.some((p) => norm.includes(p)))) {
+    // "Keep going" and the rest at the start or end of a clause; other numbers
+    // in the sentence (the reading itself) do not stop it.
+    if (!namesReference(norm) && nextCommand(text)) {
+      // Already moved in this utterance: by its partials, or by following the reading.
+      const fs = finalSegRef.current;
+      if (fs >= 0 && (fs === nextSegRef.current || fs === followSegRef.current)) return true;
       if (now - lastCmdAt.current < 1200) return true;
       lastCmdAt.current = now;
       void nextVerse();
@@ -2060,6 +2081,22 @@ export default function App() {
     const hsp = hspCommand(cleaned);
     if (hsp) return;
     followReading(cleaned, seg);
+    // "Keep going" moves on as soon as it is heard, before the reader starts.
+    if (
+      streamingRef.current &&
+      !holdRef.current &&
+      seg !== nextSegRef.current &&
+      seg !== followSegRef.current &&
+      isVerseSlide(slideRef.current?.kind) &&
+      opensWithNext(cleaned) &&
+      !namesReference(normalizeSpeech(cleaned))
+    ) {
+      nextSegRef.current = seg;
+      if (Date.now() - lastCmdAt.current >= 1200) {
+        lastCmdAt.current = Date.now();
+        void nextVerse();
+      }
+    }
     diagRef.current = "partial " + ms + " ms · " + trimWords(cleaned, 8);
     sync();
     if (!cleaned || isJunk(cleaned)) return;
@@ -2119,6 +2156,7 @@ export default function App() {
     advancingRef.current = true;
     // A "next verse" said in the same breath must not move a second time.
     lastCmdAt.current = Date.now();
+    followSegRef.current = seg >= 0 ? seg : finalSegRef.current;
     const go = seqr
       ? showSeqSlide(seqr.idx + 1).then(() =>
           setMicStatus("Following the reading: " + seqr.slides[seqr.idx].label + " (" + (seqr.idx + 1) + " of " + seqr.slides.length + ")")
@@ -2158,6 +2196,7 @@ export default function App() {
   }
 
   function onTranscript(text: string, ms: number, seg: number = -1) {
+    finalSegRef.current = seg;
     const f = followRef.current;
     let finalWords = contentWords(text);
     if (seg === f.skipSeg) {
@@ -2201,6 +2240,9 @@ export default function App() {
       return;
     }
     if (!holdRef.current && matchCommand(text)) {
+      // "Keep going, yes, and he said..." is the reading too: keep it for the
+      // transcript and the summary.
+      if (contentWords(text).length > 3) commitLine(text, firedFromPartials, false);
       sync();
       return;
     }

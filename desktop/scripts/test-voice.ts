@@ -1,6 +1,6 @@
 // Tests for src/lib/voice.ts.
 //   npx esbuild scripts/test-voice.ts --bundle --platform=node --outfile=/tmp/tv.js && node /tmp/tv.js
-import { contentWords, findLoaded, hasReferenceWords, normalizeSpeech, readPast, readingOverlap, translationRequest } from "../src/lib/voice";
+import { calledVerses, contentWords, findLoaded, hasReferenceWords, namesReference, nextCommand, opensWithNext, normalizeSpeech, readPast, readingOverlap, translationRequest } from "../src/lib/voice";
 
 let failed = 0;
 function check(name: string, got: unknown, want: unknown) {
@@ -77,6 +77,35 @@ check("find asv not nasb", findLoaded("asv", loaded)?.id, "asv");
 check("find nasb by name", findLoaded("nasb", loaded)?.id, "nasb95");
 check("find nlt by name", findLoaded("nlt", loaded)?.id, "imported");
 check("amp not loaded", findLoaded("amp", loaded), undefined);
+
+// moving on (2026-12-13, 2 Kings 5 read for him)
+check("next: keep going", nextCommand("Keep going."), true);
+check("next: keep going then the reading with a number", nextCommand("Keep going yes and he said he would like 75 pounds of silver"), true);
+check("next: the next verse at the end", nextCommand("Let's do it quickly, quickly, quickly. The next verse."), true);
+check("next: go to the next one", nextCommand("Okay, so go to the next one, I want to go."), true);
+check("next: next please", nextCommand("Okay, next please."), true);
+check("next: bare next", nextCommand("Next."), true);
+check("next: next verse mid-sentence is talk", nextCommand("If you read the next verse take my yoke for my yoke is easy"), false);
+check("next: keep going mid-sentence is talk", nextCommand("You have to keep going in life even when it is hard"), false);
+check("next: next level is talk", nextCommand("From one level to the next level in the name of Jesus"), false);
+check("next: next point is talk", nextCommand("Next point, you cannot serve money"), false);
+check("pounds are no reference", namesReference(normalizeSpeech("keep going yes he said 75 pounds of silver")), false);
+check("next verse, verse 4 is a reference", namesReference(normalizeSpeech("the next verse, verse 4")), true);
+check("called: go to 11", calledVerses("Okay, go to 11."), [11]);
+check("called: 11, 10, I said 12 sorry", calledVerses("Go to 11. 10? I don't know. I said 12, sorry."), [11, 10, 12]);
+check("called: 18 15 no 16 sorry", calledVerses("18, 15, no, 16, sorry."), [18, 15, 16]);
+check("called: 18 19 20", calledVerses("Keep going, 18, 19, 20."), [18, 19, 20]);
+check("called: twenty one", calledVerses("Twenty one."), [21]);
+check("called: eighteen nineteen twenty", calledVerses("eighteen nineteen twenty"), [18, 19, 20]);
+check("called: money is not a verse", calledVerses("Pay 2,000, you'll get 50,000."), []);
+check("called: dollars are not a verse", calledVerses("Twenty thousand dollars a month"), []);
+check("called: point number two is not a verse", calledVerses("Okay, number two."), []);
+
+check("partial: keep going and more", opensWithNext("Keep going yes and he said"), true);
+check("partial: keep going, then more", opensWithNext("Keep going. Yes"), true);
+check("partial: only keep going so far", opensWithNext("Keep going"), false);
+check("partial: next point", opensWithNext("Next point you cannot"), false);
+check("partial: talk", opensWithNext("If you read the next verse take my"), false);
 
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

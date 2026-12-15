@@ -88,6 +88,108 @@ export function hasReferenceWords(normalized: string): boolean {
   return /\d|\b(chapter|chapters|verse|verses)\b/.test(normalized.replace(/\b(next|previous|last) verse\b/g, ""));
 }
 
+/** Clauses of a sentence, normalized: split where speech engines punctuate. */
+function clauses(text: string): string[] {
+  return text
+    .replace(/(\d)[,.](\d{3})\b/g, "$1$2")
+    .split(/[.?!;,]+/)
+    .map((c) => c.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+const NEXT_CUE = "keep going|next verse|next slide|next one|next please|go to the next(?: one| verse)?";
+const NEXT_START = new RegExp("^(?:(?:okay|ok|and|so|yes|yeah|alright|all right|now|good|right|lets|let us|then) )*(?:" + NEXT_CUE + ")\\b");
+const NEXT_END = new RegExp("\\b(?:" + NEXT_CUE + ")(?: please)?$");
+const NEXT_ALONE = /^(?:(?:okay|ok|and|so|good|right|alright) )*(?:the )?next(?: please| one)?$/;
+
+/**
+ * Is the preacher telling the reader or the screen to move on? "Keep going",
+ * "next verse", "next one", "next please", "go to the next one", when it opens
+ * or closes a clause, or "Next." alone. In the middle of a sentence it is
+ * talk: "if you read the next verse, take my yoke" (2026-12-13, 5:40, with
+ * Matthew 6:24 up) must not move to 6:25. Numbers elsewhere in the sentence
+ * do not stop it: "keep going, yes, and he said he would like 75 pounds of
+ * silver" is the cue and then the reading (2026-12-13, 2 Kings 5:22).
+ */
+export function nextCommand(text: string): boolean {
+  return clauses(text).some((c) => NEXT_START.test(c) || NEXT_END.test(c) || NEXT_ALONE.test(c));
+}
+
+/**
+ * For a sentence still being heard: does it open with "keep going" (or
+ * another cue) and go on past it? A partial that is only "next" may yet
+ * become "next point"; one that ends at "the next verse" may yet become
+ * talk about it.
+ */
+export function opensWithNext(text: string): boolean {
+  const cs = clauses(text);
+  if (!cs.length) return false;
+  const m = cs[0].match(NEXT_START);
+  if (!m) return false;
+  return cs.length > 1 || cs[0].length > m[0].length;
+}
+
+/** True when a sentence names a reference: a book, or "chapter"/"verse" (not "next verse"). */
+export function namesReference(normalized: string): boolean {
+  return hasBookName(normalized) || /\b(chapter|chapters|verse|verses)\b/.test(normalized.replace(/\b(next|previous|last) verse\b/g, ""));
+}
+
+// Words that may surround a called-out verse number without making it talk.
+const CALL_FILLER = new Set(
+  (
+    "go to verse verses sorry no not i mean said say dont know okay ok keep going next the and read lets let us " +
+    "yes yeah now uh um oh so please from start at then wait actually its it is"
+  ).split(" ")
+);
+
+/**
+ * Verse numbers called out while a passage is read: "go to 11", "11, 10, I
+ * don't know, I said 12, sorry", "18, 15, no, 16 sorry", "18 19 20"
+ * (2026-12-13, 2 Kings 5). Only clauses made of numbers and filler words
+ * count, so "pay 2,000, you'll get 50,000" is not one. In order; the last is
+ * where he means to be.
+ */
+export function calledVerses(text: string): number[] {
+  const out: number[] = [];
+  for (const c of clauses(text)) {
+    const w = c.split(" ");
+    if (w.length > 12) continue;
+    const nums: number[] = [];
+    let acc: number | null = null;
+    const flush = () => {
+      if (acc !== null) nums.push(acc);
+      acc = null;
+    };
+    let ok = true;
+    for (const t of w) {
+      const small = SMALL[t] !== undefined && !["to", "too", "for", "first", "second", "third"].includes(t) ? SMALL[t] : undefined;
+      if (/^\d{1,3}$/.test(t)) {
+        flush();
+        nums.push(parseInt(t, 10));
+      } else if (TENS[t] !== undefined) {
+        flush();
+        acc = TENS[t];
+      } else if (small !== undefined) {
+        if (acc !== null && acc >= 20 && acc % 10 === 0 && small < 10) {
+          acc += small;
+          flush();
+        } else {
+          flush();
+          acc = small;
+        }
+      } else if (CALL_FILLER.has(t)) {
+        flush();
+      } else {
+        ok = false;
+        break;
+      }
+    }
+    flush();
+    if (ok) out.push(...nums);
+  }
+  return out;
+}
+
 // ----------------------------------------------------------- HSP and clearing
 
 /**
