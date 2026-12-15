@@ -55,6 +55,7 @@ import { FIT_CHARS, PerSlide, Second, combine, groupVerses, isVerseSlide, pairSl
 import { AgendaItem, ItemBackground, ItemSlide, Library, Song, emptyLibrary, parseLibrary } from "./lib/library";
 import { QUOTE_MIN_NEW, QUOTE_SYSTEM, parseQuote, quoteMessage } from "./lib/quotecheck";
 import { calledVerses, contentWords, findLoaded, hasBookName, hasReferenceWords, hspCommand, isClearCommand, namesReference, nextCommand, normalizeSpeech, opensWithNext, spokenNumber, readPast, readingOverlap, startsNext, translationRequest } from "./lib/voice";
+import { LIST_STALE_MS, Named, addToList, continuesList, nextInList, nextReadingCommand } from "./lib/readings";
 
 type VerseHit = {
   label: string;
@@ -132,6 +133,9 @@ const CALLED_AHEAD = 12;
 const STRETCH_VERSE_MS = 120000;
 const STRETCH_QUIET_MS = 60000;
 const STRETCH_WORDS = 30;
+// A listed reading heard again this soon is the same utterance (a final
+// after its partials), not him naming it again.
+const LIST_ECHO_MS = 15000;
 // A quote match is not repeated within this window.
 const QUOTE_REPEAT_MS = 180000;
 
@@ -462,6 +466,18 @@ export default function App() {
   // last took over from (it does that once per verse).
   const lastReadAt = useRef(0);
   const stretchFor = useRef<string | null>(null);
+  // Readings named in a row (lib/readings.ts): the list on the Live page,
+  // each one's hit, wording in the translations he may read from, and when it
+  // was listed; the last reference named; the list item last on screen.
+  const listRef = useRef<{ labels: string[]; hits: Record<string, VerseHit>; texts: Record<string, string[]>; listedAt: Record<string, number>; at: number }>({
+    labels: [],
+    hits: {},
+    texts: {},
+    listedAt: {},
+    at: 0,
+  });
+  const lastNamedRef = useRef<(Named & { hit: VerseHit }) | null>(null);
+  const listCurRef = useRef<string | null>(null);
   const seq = useRef(1);
   const shownRef = useRef<Record<string, number>>({});
   // The last swap (misheard verse taken down for the one shown in its place),
@@ -585,6 +601,7 @@ export default function App() {
 
   async function showVerse(hit: VerseHit, trigger?: string) {
     let h = hit;
+    if (listRef.current.hits[hit.label]) listCurRef.current = hit.label;
     undoRef.current = { before: slideRef.current, label: h.label, at: Date.now() };
     const ref = h.reference;
     const tr = trIdRef.current;
@@ -1224,6 +1241,7 @@ export default function App() {
       bookLogRef.current = [];
       bookCardsRef.current = [];
       bookSeenRef.current = {};
+      clearList();
       aiLinesRef.current = [];
       aiRef.current = { summary: null, at: 0, words: 0, busy: false, error: "" };
       transcriptRef.current = [];
@@ -1915,13 +1933,26 @@ export default function App() {
 
   function queueHits(found: VerseHit[], line: TrLine, replaces?: VerseHit) {
     const now = Date.now();
+    const listed: VerseHit[] = [];
     for (const h of found) {
+      const L = listRef.current;
+      // Heard again in the same breath it was listed (the final after its partials): nothing new.
+      if (L.listedAt[h.label] && now - L.listedAt[h.label] < LIST_ECHO_MS) continue;
+      const prev = lastNamedRef.current;
+      const named = { label: h.label, reference: h.reference, at: now };
+      if (!replaces && !L.hits[h.label] && prev && continuesList(prev, named, lastReadAt.current > prev.at)) {
+        if (!listed.length && !L.hits[prev.label]) listed.push(prev.hit);
+        listed.push(h);
+        lastNamedRef.current = { ...named, hit: h };
+        continue;
+      }
       const last = shownRef.current[h.label];
       if (last && now - last < REF_REPEAT_MS) continue;
       if (blockedRef.current[h.label] && now - blockedRef.current[h.label] < BLOCK_MS) continue;
       if (lastVerse.current && lastVerse.current.label === h.label && isVerseSlide(slideRef.current?.kind)) continue;
       if (cardsRef.current.some((c) => c.label === h.label && c.status === "pending")) continue;
       shownRef.current[h.label] = now;
+      if (h.reference?.verse != null) lastNamedRef.current = { label: h.label, reference: h.reference, at: now, hit: h };
       line.labels.push(h.label);
       // Under Hold cards pile up; keep the newest few.
       if (cardsRef.current.length >= 8) cardsRef.current.shift();
@@ -1937,7 +1968,53 @@ export default function App() {
       });
       if (replaces && h.reference?.book === replaces.reference?.book) replaces = undefined;
     }
+    if (listed.length) addList(listed);
     if (found.length) sync();
+  }
+
+  /** Readings named in a row go on the list; the first stays up, the rest wait. */
+  function addList(hits: VerseHit[]) {
+    const now = Date.now();
+    const L = listRef.current;
+    if (now - L.at > LIST_STALE_MS) clearList();
+    const M = listRef.current;
+    M.at = now;
+    M.labels = addToList(M.labels, hits.map((h) => h.label));
+    for (const h of hits) {
+      M.hits[h.label] = h;
+      M.listedAt[h.label] = now;
+      const ids = readingTranslations();
+      void textsIn(h, ids).then((t) => {
+        if (listRef.current === M) M.texts[h.label] = t;
+      });
+    }
+    logEvent("info", "readings list: " + M.labels.join(", "));
+    setMicStatus("Readings named: " + M.labels.join(", ") + ". Each goes up when he reads or names it, or click it.");
+    sync();
+  }
+
+  function clearList() {
+    listRef.current = { labels: [], hits: {}, texts: {}, listedAt: {}, at: 0 };
+    listCurRef.current = null;
+    sync();
+  }
+
+  /** He started reading one of the listed readings: put it up. */
+  function listFollow(partialText: string) {
+    const L = listRef.current;
+    if (!L.labels.length || holdRef.current || advancingRef.current) return;
+    const spoken = followRef.current.words.slice(-30).concat(contentWords(partialText));
+    if (spoken.length < 3) return;
+    const cur = lastVerse.current;
+    for (const label of L.labels) {
+      if (label === listCurRef.current || label === cur?.label) continue;
+      const texts = L.texts[label];
+      if (!texts) continue;
+      if (texts.some((t) => t && startsNext(spoken, cur?.text ?? "", t))) {
+        void showVerse(L.hits[label], "reading").then(() => setMicStatus("From the readings list: " + label));
+        return;
+      }
+    }
   }
 
   /** A final line into the transcript and summary; `find` false records it
@@ -2028,6 +2105,14 @@ export default function App() {
           want.name + " is not loaded. Import it in Quick verse; copyrighted translations cannot ship with the app."
         );
       }
+    }
+    // "Next scripture": the next of the readings he listed.
+    if (listRef.current.labels.length && nextReadingCommand(text)) {
+      const L = listRef.current;
+      const shown = new Set(shownLogRef.current.map((v) => v.label));
+      const label = nextInList(L.labels, listCurRef.current, shown);
+      if (label && once()) void showVerse(L.hits[label], "next scripture");
+      return true;
     }
     // Navigation phrases yield to a reference in the same sentence.
     const navOnly = !hasReferenceWords(norm);
@@ -2126,6 +2211,7 @@ export default function App() {
     const hsp = hspCommand(cleaned);
     if (hsp) return;
     followReading(cleaned, seg);
+    listFollow(cleaned);
     // "Keep going" moves on as soon as it is heard, before the reader starts.
     if (
       streamingRef.current &&
@@ -2250,6 +2336,7 @@ export default function App() {
     }
     f.words.push(...finalWords);
     followReading("", -2);
+    listFollow("");
     const firedFromPartials = partialRef.current.fired;
     partialRef.current = { seg: -1, text: "", labels: new Set(), fired: [], out: new Set() };
     if (!text.trim()) {
@@ -3001,6 +3088,32 @@ export default function App() {
                   </div>
                   <ScrollArea className="min-h-0 flex-1">
                     <div className="flex flex-col gap-2 p-3">
+                      {listRef.current.labels.length > 0 && (
+                        <div className="rounded-md border border-primary/50 bg-background p-2">
+                          <div className="mb-1 flex items-center gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Readings named · click to show</span>
+                            <button className="ml-auto text-muted-foreground hover:text-foreground" title="Clear the list" onClick={() => clearList()}>
+                              <X className="size-4" />
+                            </button>
+                          </div>
+                          <div className="flex flex-col gap-0.5">
+                            {listRef.current.labels.map((l) => {
+                              const h = listRef.current.hits[l];
+                              return (
+                                <button
+                                  key={l}
+                                  className={cn("rounded px-2 py-1 text-left text-sm hover:bg-muted", listCurRef.current === l && "bg-primary/15 font-semibold")}
+                                  title="Show now"
+                                  onClick={() => void showVerse(h, "readings list")}
+                                >
+                                  {l}
+                                  <span className="ml-2 text-xs font-normal text-muted-foreground">{trimWords(h.text, 7)}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                       {bookCardsRef.current
                         .filter((c) => now - c.at < BOOK_CARD_MS)
                         .map((c) => (
@@ -3026,7 +3139,7 @@ export default function App() {
                             </Button>
                           </div>
                         ))}
-                      {cardsRef.current.length === 0 && !bookCardsRef.current.some((c) => now - c.at < BOOK_CARD_MS) && (
+                      {cardsRef.current.length === 0 && !listRef.current.labels.length && !bookCardsRef.current.some((c) => now - c.at < BOOK_CARD_MS) && (
                         <Empty>{held ? "Verses the preacher names will wait here." : "Verses go straight to the screen. Quote matches wait here for a moment first."}</Empty>
                       )}
                       {cardsRef.current.map((c) => {

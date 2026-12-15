@@ -199,6 +199,7 @@ Called from the console with `invoke(...)`. Registered in `desktop/src-tauri/src
 | Parser and LiveLookup tests | `desktop/crates/preso-core/src/lib.rs` | `cd desktop && cargo test -p preso-core` |
 | Segmenter and prompt-echo tests | `desktop/src-tauri/src/segmenter.rs`, `audio.rs` | `cd desktop && cargo test -p agent-hsp --lib` |
 | Voice helper tests | `desktop/scripts/test-voice.ts` | see CONTRIBUTING.md |
+| Readings list tests | `desktop/scripts/test-readings.ts` | see CONTRIBUTING.md |
 | Alpha parser tests | `alpha/test.js` | `node alpha/test.js` |
 | Latency harness | `desktop/src-tauri/examples/latency.rs` | see below |
 

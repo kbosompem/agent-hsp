@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Added
 
+- A list of readings named in a row ("John 3:16, Romans 10:9 and Ephesians 2:8", each within 8 seconds of the last and before he reads the first) no longer flashes through to the last one. The first goes up; the rest wait under "Readings named" on the Live page for the rest of the service. Any one goes up when he names it again, starts reading it (in any translation he may read from), or says "next scripture" or "next passage", or when the operator clicks it. A correction (the same chapter and verse in another book) or the next verse of the same chapter is not a list.
 - The sermon summary goes up on its own in a teaching stretch: when the verse on screen has been up two minutes, he has not read from it for a minute, and he is still talking. Once per verse, never under Hold or in a range still being read; any new verse takes over, and with the AI summary on the slide updates with the AI's outline. On 2026-12-13 the summary never showed, through seven minutes of stories after Proverbs 28:20 and the recap at the end. (A 60-second version was removed in 0.2 because it cut in while he was still on the verse; this one waits until he has stopped reading from it.)
 
 ### Fixed
