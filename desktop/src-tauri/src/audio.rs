@@ -350,8 +350,6 @@ const RATE_LOW: f64 = 0.85;
 struct Capture {
     stream: cpal::Stream,
     live: Arc<AtomicBool>,
-    /// 16 kHz samples this stream has delivered.
-    samples: Arc<AtomicU64>,
 }
 
 impl Drop for Capture {
@@ -398,8 +396,7 @@ fn open_input(
     let heard = heard.clone();
     let last_data = last_data.clone();
     let live = Arc::new(AtomicBool::new(true));
-    let samples = Arc::new(AtomicU64::new(0));
-    let (live_cb, samples_cb) = (live.clone(), samples.clone());
+    let live_cb = live.clone();
     let mut resampler = Resampler::new(sr);
     let mut push = move |data: &[f32]| {
         if !live_cb.load(Ordering::Relaxed) {
@@ -423,7 +420,6 @@ fn open_input(
             }
             total.fetch_add(chunk.len() as u64, Ordering::SeqCst);
         }
-        samples_cb.fetch_add(chunk.len() as u64, Ordering::Relaxed);
         crate::session::audio(&chunk);
     };
     // A lost device is noticed by its silence (INPUT_LOST_MS), which also
@@ -452,7 +448,7 @@ fn open_input(
         _ => return Err("Unsupported sample format.".into()),
     }
     .map_err(|e| format!("Capture error: {}", e))?;
-    let cap = Capture { stream, live, samples };
+    let cap = Capture { stream, live };
     cap.stream.play().map_err(|_| "Could not start capture.".to_string())?;
     Ok(cap)
 }
@@ -486,6 +482,8 @@ fn spawn_capture(
         let mut warned = false;
         let mut last_try = std::time::Instant::now();
         // Where the current rate window started: (ms since t0, samples then).
+        // Counted from the shared total, which every stream writes to, so a
+        // second stream left running shows up as audio arriving too fast.
         let mut window: Option<(u64, u64)> = None;
         let mut rate_warned = false;
         loop {
@@ -494,14 +492,13 @@ fn spawn_capture(
             }
             let now_ms = t0.elapsed().as_millis() as u64;
             // Only windows with sound arriving throughout count.
+            let total_now = shared.total.load(Ordering::Relaxed);
             match (&stream, window) {
-                (Some(s), _) if now_ms.saturating_sub(last_data.load(Ordering::Relaxed)) > 1000 => {
-                    window = Some((now_ms, s.samples.load(Ordering::Relaxed)))
-                }
-                (Some(s), None) => window = Some((now_ms, s.samples.load(Ordering::Relaxed))),
-                (Some(s), Some((w0, n0))) if now_ms - w0 >= RATE_WINDOW_MS => {
-                    let n = s.samples.load(Ordering::Relaxed);
-                    let ratio = rate_ratio(n - n0, now_ms - w0);
+                (Some(_), _) if now_ms.saturating_sub(last_data.load(Ordering::Relaxed)) > 1000 => window = Some((now_ms, total_now)),
+                (Some(_), None) => window = Some((now_ms, total_now)),
+                (Some(_), Some((w0, n0))) if now_ms - w0 >= RATE_WINDOW_MS => {
+                    let n = total_now;
+                    let ratio = rate_ratio(n.saturating_sub(n0), now_ms - w0);
                     if !rate_warned && (ratio > RATE_HIGH || ratio < RATE_LOW) {
                         rate_warned = true;
                         let msg = format!(

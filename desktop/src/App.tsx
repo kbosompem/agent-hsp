@@ -54,7 +54,7 @@ import Service, { ServiceNav } from "./Service";
 import { FIT_CHARS, PerSlide, Second, combine, groupVerses, isVerseSlide, pairSlide, parsePerSlide, parseSecond, slideHas } from "./lib/verses";
 import { AgendaItem, ItemBackground, ItemSlide, Library, Song, emptyLibrary, parseLibrary } from "./lib/library";
 import { QUOTE_MIN_NEW, QUOTE_SYSTEM, parseQuote, quoteMessage } from "./lib/quotecheck";
-import { calledVerses, contentWords, dictionaryQuery, findLoaded, hasBookName, hasReferenceWords, hspCommand, isClearCommand, namesReference, nextCommand, normalizeSpeech, opensWithNext, spokenNumber, readPast, readingOverlap, startsNext, translationRequest } from "./lib/voice";
+import { calledOut, contentWords, dictionaryQuery, findLoaded, hasBookName, hasReferenceWords, hspCommand, isClearCommand, namesReference, nextCommand, normalizeSpeech, opensWithNext, spokenNumber, readPast, readingOverlap, startsNext, translationRequest } from "./lib/voice";
 import { LIST_STALE_MS, Named, addToList, continuesList, isCorrection, nextInList, nextReadingCommand } from "./lib/readings";
 
 type VerseHit = {
@@ -128,6 +128,7 @@ const FOLLOW_SINGLE_WORDS = 40;
 // A verse number called out may be this far ahead of the screen (2026-12-13:
 // he called 12, 14, 16 and 20 while 2 Kings 5 was read for him).
 const CALLED_AHEAD = 12;
+const CALLED_BARE_AHEAD = 3;
 // A teaching stretch puts the sermon summary up in place of a verse: the
 // verse has been up this long, he has not read from it for this long, and he
 // is still talking (this many words in that time). Any new verse takes over.
@@ -467,6 +468,9 @@ export default function App() {
   // When he last read from the verse on screen, and the verse the summary
   // last took over from (it does that once per verse).
   const lastReadAt = useRef(0);
+  // Counts screen changes: an async one whose turn has passed (a newer verse
+  // started meanwhile) must not land on top of it.
+  const screenGenRef = useRef(0);
   const stretchFor = useRef<string | null>(null);
   // Readings named in a row (lib/readings.ts): the list on the Live page,
   // each one's hit, wording in the translations he may read from, and when it
@@ -604,14 +608,19 @@ export default function App() {
   }
 
   async function showVerse(hit: VerseHit, trigger?: string) {
+    const gen = ++screenGenRef.current;
     let h = hit;
-    if (listRef.current.hits[hit.label]) listCurRef.current = hit.label;
+    if (listRef.current.hits[hit.label]) {
+      listCurRef.current = hit.label;
+      listRef.current.at = Date.now();
+    }
     undoRef.current = { before: slideRef.current, label: h.label, at: Date.now() };
     const ref = h.reference;
     const tr = trIdRef.current;
     // A card or history entry found before the translation changed shows in
     // the one in use now.
     h = (await inTranslation(h, tr).catch(() => null)) ?? h;
+    if (gen !== screenGenRef.current) return;
     // A single verse inside the range on screen: jump there and keep following.
     const seqr = seqRef.current;
     if (seqr && ref && ref.verse && !ref.end_verse) {
@@ -630,6 +639,7 @@ export default function App() {
         to: ref.end_verse,
         translation: tr,
       });
+      if (gen !== screenGenRef.current) return;
       const groups = groupVerses(slides, perSlideRef.current, fitChars(secondRef.current)) as VerseHit[];
       if (groups.length > 1) {
         seqRef.current = { slides: groups, idx: 0 };
@@ -989,6 +999,7 @@ export default function App() {
   }
 
   async function emitSummary(why?: string) {
+    const gen = ++screenGenRef.current;
     const ai = aiRef.current.summary;
     const data: SummaryData =
       ai && ai.points.length ? { points: ai.points.slice(0, 4).map((p) => ({ text: p.point, verses: p.verses.slice(0, 4) })) } : buildSummary();
@@ -1002,6 +1013,7 @@ export default function App() {
       body: JSON.stringify(data),
       sub: "live",
     });
+    if (gen !== screenGenRef.current) return;
     setSlide(s);
     slideRef.current = s;
     if (why) setMicStatus("Summary up: " + why + ". Any new verse takes over.");
@@ -1251,6 +1263,10 @@ export default function App() {
       transcriptRef.current = [];
       rawRef.current = [];
     }
+    // Segment numbers start again with each Listen.
+    nextSegRef.current = -1;
+    followSegRef.current = -1;
+    finalSegRef.current = -1;
     try {
       await invoke("reset_live");
       // Keep the passage already on screen as the open one.
@@ -1996,8 +2012,11 @@ export default function App() {
       d.at = now;
     }
     if (d.shown[word] && now - d.shown[word] < DICT_REPEAT_MS) return;
+    const gen = screenGenRef.current;
     const def = await invoke<Definition | null>("define_word", { word }).catch(() => null);
     if (!def) return;
+    // A verse went up while it looked: the verse stays.
+    if (gen !== screenGenRef.current) return;
     d.shown[word] = Date.now();
     logEvent("info", "definition: " + def.word);
     if (holdRef.current) {
@@ -2010,7 +2029,9 @@ export default function App() {
       def.originals.length ? "Strong’s Concordance" : "",
     ].filter(Boolean);
     undoRef.current = { before: slideRef.current, label: "definition of " + def.word, at: Date.now() };
+    const mine = ++screenGenRef.current;
     const s = await invoke<Slide>("show_slide", { kind: "definition", title: def.word, body: JSON.stringify(def), sub: sources.join(" · ") });
+    if (mine !== screenGenRef.current) return;
     setSlide(s);
     slideRef.current = s;
     setMicStatus("Definition up: " + def.word + ". Any new verse takes over.");
@@ -2052,6 +2073,11 @@ export default function App() {
   function listFollow(partialText: string) {
     const L = listRef.current;
     if (!L.labels.length || holdRef.current || advancingRef.current) return;
+    // Unused this long: an old list must not catch a paraphrase an hour later.
+    if (Date.now() - L.at > LIST_STALE_MS) {
+      clearList();
+      return;
+    }
     const spoken = followRef.current.words.slice(-30).concat(contentWords(partialText));
     if (spoken.length < 3) return;
     const cur = lastVerse.current;
@@ -2077,8 +2103,19 @@ export default function App() {
     transcriptRef.current.push(line);
     if (listeningRef.current) aiLinesRef.current.push({ at: Date.now(), text: cleaned });
     if (transcriptRef.current.length > 200) transcriptRef.current.shift();
-    if (isVerseSlide(slideRef.current?.kind) && lastVerse.current && readingOverlap(cleaned, lastVerse.current.text) >= 0.3)
-      lastReadAt.current = Date.now();
+    const lv = lastVerse.current;
+    if (lv) {
+      // Read from in any translation he may hold (followNextRef has them).
+      const fn = followNextRef.current;
+      const texts = fn && fn.from === lv.label ? fn.cur.concat(lv.text) : [lv.text];
+      const reading = texts.some((t) => t && readingOverlap(cleaned, t) >= 0.3);
+      if (reading && isVerseSlide(slideRef.current?.kind)) lastReadAt.current = Date.now();
+      // Back to the verse the teaching-stretch summary took over from.
+      else if (reading && slideRef.current?.kind === "summary" && stretchFor.current === lv.label && !holdRef.current) {
+        lastReadAt.current = Date.now();
+        void showVerse(lv, "reading resumed");
+      }
+    }
     noteFromLine(stRef.current, cleaned);
     sync();
     if (!find) return;
@@ -2132,10 +2169,11 @@ export default function App() {
       const last = up.end_verse ?? up.verse;
       const seqr = seqRef.current;
       const end = seqr?.slides[seqr.slides.length - 1]?.reference;
-      const max = Math.max(last + CALLED_AHEAD, end && end.chapter === up.chapter ? end.end_verse ?? end.verse ?? 0 : 0);
-      const n = calledVerses(text)
-        .filter((x) => x > last && x <= max)
-        .pop();
+      const call = calledOut(text);
+      // A bare "Ten." moves a few verses; "go to 11" or "12, sorry" may go further.
+      const ahead = call.explicit ? CALLED_AHEAD : CALLED_BARE_AHEAD;
+      const max = Math.max(last + ahead, end && end.chapter === up.chapter ? end.end_verse ?? end.verse ?? 0 : 0);
+      const n = call.nums.filter((x) => x > last && x <= max).pop();
       if (n) {
         if (once()) void showInBook(up.chapter, n, "go to verse " + n);
         return true;
@@ -2149,7 +2187,8 @@ export default function App() {
       lastTrAt.current = now;
       const tr = findLoaded(want.code, translationsRef.current);
       if (tr) {
-        if (tr.id !== trIdRef.current) void showIn(tr.id, tr.name);
+        // Only when asked: "the King James Version says" is a quotation.
+        if (tr.id !== trIdRef.current && want.asked) void showIn(tr.id, tr.name);
       } else {
         setMicStatus(
           want.name + " is not loaded. Import it in Quick verse; copyrighted translations cannot ship with the app."

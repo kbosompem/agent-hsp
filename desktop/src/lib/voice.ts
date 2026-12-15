@@ -126,8 +126,15 @@ export function opensWithNext(text: string): boolean {
   if (!cs.length) return false;
   const m = cs[0].match(NEXT_START);
   if (!m) return false;
-  return cs.length > 1 || cs[0].length > m[0].length;
+  // "Keep going." with the clause closed by punctuation.
+  if (cs.length > 1) return true;
+  // Unpunctuated: the words after the cue must be the reading, not a lead
+  // into a reference ("next one is Romans 8:28", "keep going to chapter 6").
+  const rest = cs[0].slice(m[0].length).trim().split(" ").filter(Boolean);
+  return rest.length >= 2 && !LEAD_IN.has(rest[0]) && !rest.some((w) => /\d/.test(w) || w === "chapter" || w === "verse");
 }
+
+const LEAD_IN = new Set("is to in at from with on of the chapter verse number book was are be".split(" "));
 
 /** True when a sentence names a reference: a book, or "chapter"/"verse" (not "next verse"). */
 export function namesReference(normalized: string): boolean {
@@ -150,6 +157,24 @@ const CALL_FILLER = new Set(
  * where he means to be.
  */
 export function calledVerses(text: string): number[] {
+  return calledOut(text).nums;
+}
+
+/**
+ * calledVerses, and whether the call is explicit: "go to", "verse", or a
+ * correction ("sorry", "no", "I said"). A bare number is held to a few
+ * verses ahead by the caller; an explicit one may go further. Counting
+ * ("one, two, three, four...") is not a call.
+ */
+export function calledOut(text: string): { nums: number[]; explicit: boolean } {
+  const norm = text.toLowerCase();
+  const explicit = /\b(?:go to|verse|sorry|no|i said|i mean)\b/.test(norm);
+  const nums = rawCalled(text);
+  const counting = nums.length >= 3 && nums[0] <= 2 && nums.every((x, i) => i === 0 || x === nums[i - 1] + 1);
+  return { nums: counting ? [] : nums, explicit };
+}
+
+function rawCalled(text: string): number[] {
   const out: number[] = [];
   for (const c of clauses(text)) {
     const w = c.split(" ");
@@ -200,6 +225,18 @@ const NOT_DEFINED = new Set(
   ).split(" ")
 );
 
+/** Written with a capital inside a sentence: a name ("the meaning of Christmas"), not a word to define. */
+function properNoun(text: string, word: string): boolean {
+  const re = new RegExp("\\b" + word + "\\b", "gi");
+  for (const m of text.matchAll(re)) {
+    const at = m.index ?? 0;
+    const before = text.slice(0, at).trimEnd();
+    const sentenceStart = before === "" || /[.?!]$/.test(before);
+    if (/^[A-Z]/.test(m[0]) && !sentenceStart) return true;
+  }
+  return false;
+}
+
 /** A word spelled letter by letter: "M-A-M-M-O-N", "M A M M O N", "m. a. m. m. o. n." */
 export function spelledWord(text: string): string | null {
   const m = text.match(/(?:^|[^A-Za-z])((?:[A-Za-z][\s.\-]+){3,}[A-Za-z])(?![A-Za-z])/);
@@ -219,12 +256,13 @@ export function dictionaryQuery(text: string): string | null {
   const spelled = spelledWord(text);
   if (spelled) return spelled;
   for (const c of clauses(text.replace(/\?/g, "?."))) {
+    // Only questions about a word: "what does Paul mean here?" and "so what
+    // is a Christian?" are preaching, not a dictionary query.
     const m =
       c.match(/\b(?:what is|whats|what s) (?:the )?(?:meaning|definition) of (?:the word )?(?:a |an |the )?([a-z][a-z-]+)/) ||
-      c.match(/\bwhat does (?:the word )?([a-z][a-z-]+) mean\b/) ||
-      c.match(/\b(?:define|definition of|meaning of the word) (?:the word )?([a-z][a-z-]+)/) ||
-      c.match(/^(?:(?:so|okay|ok|sometimes|now|and) )*(?:what is|whats|what s) (?:a |an )([a-z][a-z-]+)$/);
-    if (m && !NOT_DEFINED.has(m[1])) return m[1];
+      c.match(/\bwhat does the word ([a-z][a-z-]+) mean\b/) ||
+      c.match(/\b(?:define|definition of|meaning of the word) (?:the word )?([a-z][a-z-]+)/);
+    if (m && !NOT_DEFINED.has(m[1]) && !properNoun(text, m[1])) return m[1];
   }
   return /\bdictionary\b/i.test(text) ? "" : null;
 }
@@ -405,7 +443,7 @@ const PHRASES = TRANSLATIONS.flatMap((t) => t.say.map((say) => ({ t, say }))).so
  * Version", "the amplified version says", "NLT please". Longer names are
  * tried first, so "New American Standard" is never taken for "American Standard".
  */
-export function translationRequest(text: string): { code: string; name: string } | null {
+export function translationRequest(text: string): { code: string; name: string; asked: boolean } | null {
   const norm = normalizeSpeech(text);
   const words = norm.split(" ");
   for (const { t, say } of PHRASES) {
@@ -414,8 +452,12 @@ export function translationRequest(text: string): { code: string; name: string }
     const before = norm.slice(0, idx).split(" ").filter(Boolean).slice(-4).join(" ");
     const after = norm.slice(idx + say.length).trim();
     const nameOnly = words.length <= say.split(" ").length + 2;
-    const asked = ASK.test(before) || /^(version|translation|bible|please)\b/.test(after) || nameOnly;
-    if (asked) return { code: t.code, name: t.name };
+    // Asked outright ("give me the NLT", "NLT please", "the NLT version." on
+    // its own), or only named ("the King James Version says"): the caller
+    // keeps a translation for good only when asked.
+    const asked = ASK.test(before) || /^(?:(?:version|translation|bible) )?please\b/.test(after) || nameOnly;
+    const named = /^(version|translation|bible)\b/.test(after);
+    if (asked || named) return { code: t.code, name: t.name, asked };
     return null;
   }
   return null;

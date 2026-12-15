@@ -8,7 +8,8 @@ import type { Ref } from "./verses";
 
 /** References this close together, the first not yet read from, are a list. */
 export const LIST_GAP_MS = 8000;
-/** A new list after this long replaces the old one instead of adding to it. */
+/** A new list after this long replaces the old one instead of adding to it,
+ *  and a list nobody used for this long is cleared. */
 export const LIST_STALE_MS = 5 * 60 * 1000;
 
 /** A reference as it was named: when, and in which speech segment. */
@@ -26,7 +27,7 @@ export type Heard = {
 
 /** Words that leave a line a bare reference: "and", "turn to", "verse". */
 export const LIST_MAX_OTHER_WORDS = 6;
-const CORRECTION = /\b(?:sorry|i mean|rather|correction|my bad|not that|no no)\b/i;
+const CORRECTION = /\b(?:sorry|i mean|rather|correction|my bad|not that|no no|actually|no wait|instead)\b/i;
 
 /** Does the line correct itself? */
 export function isCorrection(text: string): boolean {
@@ -53,10 +54,9 @@ export function continuesList(prev: Named, next: Named, heard: Heard): boolean {
   const b = next.reference;
   if (!a || !b || a.verse == null || b.verse == null) return false;
   if (a.book !== b.book && a.chapter === b.chapter && a.verse === b.verse) return false;
-  if (a.book === b.book && a.chapter === b.chapter) {
-    const end = a.end_verse ?? a.verse;
-    if (b.verse > end && b.verse <= end + 3) return false;
-  }
+  // The same book is a correction or a move within it ("John 13:16" heard
+  // for John 3:16, "actually start at verse 14"): the newer one goes up.
+  if (a.book === b.book) return false;
   return true;
 }
 
