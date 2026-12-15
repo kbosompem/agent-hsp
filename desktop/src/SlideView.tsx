@@ -170,6 +170,13 @@ export function sizeClass(text: string): string {
 }
 
 type SummaryData = { points: { text: string; verses: string[] }[] };
+/** A word's meanings (preso-core dict.rs), for kind "definition". */
+export type Definition = {
+  word: string;
+  senses: { pos: string; text: string }[];
+  bible: string | null;
+  originals: { number: string; lemma: string; translit: string; meaning: string; kjv: string }[];
+};
 
 function density(data: SummaryData | null): string {
   if (!data) return "";
@@ -293,6 +300,57 @@ export default function SlideView({ slide, theme, idle, still }: { slide: Slide 
         {slide.title && <div className="texttitle" style={{ ...front, ...accent }}>{slide.title}</div>}
         <div className={"textbody " + sizeClass(slide.body)} style={{ ...front, ...txt }}>{slide.body}</div>
         {slide.sub && <div className="textsub" style={{ zIndex: 1 }}>{slide.sub}</div>}
+      </div>
+    );
+  }
+
+  if (slide.kind === "definition") {
+    let d: Definition | null = null;
+    try {
+      d = JSON.parse(slide.body);
+    } catch {
+      d = null;
+    }
+    return (
+      <div className="slide summary definition" style={bgStyle(t)}>
+        <Background t={t} still={still} />
+        <Corners t={t} />
+        <div className="sumtitle" style={{ ...front, ...accent }}>{slide.title}</div>
+        {d && (
+          <div className="defs" style={front}>
+            {d.senses.length > 0 && (
+              <div className="defpart">
+                <div className="deflabel" style={accent}>Dictionary</div>
+                <ol className="defsenses">
+                  {d.senses.map((x, i) => (
+                    <li key={i} style={txt}>
+                      <span className="defpos">{x.pos}</span> {x.text}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+            {d.bible && (
+              <div className="defpart">
+                <div className="deflabel" style={accent}>Bible dictionary</div>
+                <div className="deftext" style={txt}>{d.bible}</div>
+              </div>
+            )}
+            {d.originals.length > 0 && (
+              <div className="defpart">
+                <div className="deflabel" style={accent}>In the original</div>
+                <ul className="deforig">
+                  {d.originals.map((o, i) => (
+                    <li key={i} style={txt}>
+                      <span className="deflemma">{o.lemma}</span> <i>{o.translit}</i> <span className="defnum">({o.number})</span>: {o.meaning}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+        <div className="sumsub" style={front}>{slide.sub}</div>
       </div>
     );
   }

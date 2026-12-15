@@ -1,6 +1,6 @@
 // Tests for src/lib/voice.ts.
 //   npx esbuild scripts/test-voice.ts --bundle --platform=node --outfile=/tmp/tv.js && node /tmp/tv.js
-import { calledVerses, contentWords, findLoaded, hasReferenceWords, namesReference, nextCommand, opensWithNext, normalizeSpeech, readPast, readingOverlap, translationRequest } from "../src/lib/voice";
+import { calledVerses, dictionaryQuery, spelledWord, contentWords, findLoaded, hasReferenceWords, namesReference, nextCommand, opensWithNext, normalizeSpeech, readPast, readingOverlap, translationRequest } from "../src/lib/voice";
 
 let failed = 0;
 function check(name: string, got: unknown, want: unknown) {
@@ -106,6 +106,19 @@ check("partial: keep going, then more", opensWithNext("Keep going. Yes"), true);
 check("partial: only keep going so far", opensWithNext("Keep going"), false);
 check("partial: next point", opensWithNext("Next point you cannot"), false);
 check("partial: talk", opensWithNext("If you read the next verse take my"), false);
+
+// dictionary questions (2026-12-13)
+check("dict: meaning of master", dictionaryQuery("Okay, what is the meaning of master?"), "master");
+check("dict: meaning of a master", dictionaryQuery("So what is the meaning of a master? Somebody who rules over you."), "master");
+check("dict: spelled", dictionaryQuery("No, M-A-M-M-O-N. Find it in the dictionary."), "mammon");
+check("dict: spelled with spaces", spelledWord("no m a m m o n find it"), "mammon");
+check("dict: what is an idol", dictionaryQuery("Sometimes what is an idol?"), "idol");
+check("dict: what does it mean", dictionaryQuery("What does covetousness mean?"), "covetousness");
+check("dict: dictionary alone", dictionaryQuery("Find it in the dictionary."), "");
+check("dict: what is a man profited is no question about a word", dictionaryQuery("For what is a man profited if he gain the whole world"), null);
+check("dict: who is your master is rhetorical", dictionaryQuery("Who is your master?"), null);
+check("dict: NLT is no spelling", spelledWord("give me the N.L.T. please"), null);
+check("dict: the meaning of life", dictionaryQuery("what is the meaning of life"), null);
 
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

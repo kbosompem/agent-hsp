@@ -190,6 +190,45 @@ export function calledVerses(text: string): number[] {
   return out;
 }
 
+// ----------------------------------------------------------- dictionary
+
+// Words never worth defining, though a question may land on them.
+const NOT_DEFINED = new Set(
+  (
+    "it that this these those a an the he she they we you i me him her them us his its their our your my " +
+    "what who which there here thing things one ones something someone so then now life god jesus christ lord"
+  ).split(" ")
+);
+
+/** A word spelled letter by letter: "M-A-M-M-O-N", "M A M M O N", "m. a. m. m. o. n." */
+export function spelledWord(text: string): string | null {
+  const m = text.match(/(?:^|[^A-Za-z])((?:[A-Za-z][\s.\-]+){3,}[A-Za-z])(?![A-Za-z])/);
+  if (!m) return null;
+  const w = m[1].replace(/[^A-Za-z]/g, "").toLowerCase();
+  return w.length >= 4 ? w : null;
+}
+
+/**
+ * A word the preacher wants defined, or null: "what is the meaning of
+ * master?", "what does mammon mean", "define covetousness", "what is an
+ * idol?" (only when the question ends there), or a word spelled out
+ * (2026-12-13: "M-A-M-M-O-N. Find it in the dictionary."). "dictionary"
+ * alone returns "" (define the word asked about just before).
+ */
+export function dictionaryQuery(text: string): string | null {
+  const spelled = spelledWord(text);
+  if (spelled) return spelled;
+  for (const c of clauses(text.replace(/\?/g, "?."))) {
+    const m =
+      c.match(/\b(?:what is|whats|what s) (?:the )?(?:meaning|definition) of (?:the word )?(?:a |an |the )?([a-z][a-z-]+)/) ||
+      c.match(/\bwhat does (?:the word )?([a-z][a-z-]+) mean\b/) ||
+      c.match(/\b(?:define|definition of|meaning of the word) (?:the word )?([a-z][a-z-]+)/) ||
+      c.match(/^(?:(?:so|okay|ok|sometimes|now|and) )*(?:what is|whats|what s) (?:a |an )([a-z][a-z-]+)$/);
+    if (m && !NOT_DEFINED.has(m[1])) return m[1];
+  }
+  return /\bdictionary\b/i.test(text) ? "" : null;
+}
+
 // ----------------------------------------------------------- HSP and clearing
 
 /**

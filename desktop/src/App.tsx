@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 import {
   Mode, PRESETS, UiTheme, applyMode, applyTheme, customThemes, loadTheme, removeCustomTheme, saveCustomTheme, savedMode, savedTheme, uniqueName,
 } from "@/lib/uitheme";
-import SlideView, { OutputTheme, Slide } from "./SlideView";
+import SlideView, { Definition, OutputTheme, Slide } from "./SlideView";
 import Backgrounds from "./Backgrounds";
 import CornerSettings from "./CornerSettings";
 import AudioPlayer, { AudioControl } from "./AudioPlayer";
@@ -54,7 +54,7 @@ import Service, { ServiceNav } from "./Service";
 import { FIT_CHARS, PerSlide, Second, combine, groupVerses, isVerseSlide, pairSlide, parsePerSlide, parseSecond, slideHas } from "./lib/verses";
 import { AgendaItem, ItemBackground, ItemSlide, Library, Song, emptyLibrary, parseLibrary } from "./lib/library";
 import { QUOTE_MIN_NEW, QUOTE_SYSTEM, parseQuote, quoteMessage } from "./lib/quotecheck";
-import { calledVerses, contentWords, findLoaded, hasBookName, hasReferenceWords, hspCommand, isClearCommand, namesReference, nextCommand, normalizeSpeech, opensWithNext, spokenNumber, readPast, readingOverlap, startsNext, translationRequest } from "./lib/voice";
+import { calledVerses, contentWords, dictionaryQuery, findLoaded, hasBookName, hasReferenceWords, hspCommand, isClearCommand, namesReference, nextCommand, normalizeSpeech, opensWithNext, spokenNumber, readPast, readingOverlap, startsNext, translationRequest } from "./lib/voice";
 import { LIST_STALE_MS, Named, addToList, continuesList, nextInList, nextReadingCommand } from "./lib/readings";
 
 type VerseHit = {
@@ -136,6 +136,10 @@ const STRETCH_WORDS = 30;
 // A listed reading heard again this soon is the same utterance (a final
 // after its partials), not him naming it again.
 const LIST_ECHO_MS = 15000;
+// "Find it in the dictionary" means the word asked about or spelled this recently.
+const DICT_RECALL_MS = 60000;
+// The same word is not defined again on screen within this window.
+const DICT_REPEAT_MS = 90000;
 // A quote match is not repeated within this window.
 const QUOTE_REPEAT_MS = 180000;
 
@@ -477,6 +481,8 @@ export default function App() {
     at: 0,
   });
   const lastNamedRef = useRef<(Named & { hit: VerseHit }) | null>(null);
+  // The last word asked about, and when each word was last defined on screen.
+  const dictRef = useRef<{ word: string; at: number; shown: Record<string, number> }>({ word: "", at: 0, shown: {} });
   const listCurRef = useRef<string | null>(null);
   const seq = useRef(1);
   const shownRef = useRef<Record<string, number>>({});
@@ -1972,6 +1978,42 @@ export default function App() {
     if (found.length) sync();
   }
 
+  /** "What is the meaning of master?", "M-A-M-M-O-N, find it in the
+   *  dictionary": the word's everyday, Bible-dictionary and original-language
+   *  meanings go up (Kay, 2026-12-13). Any new verse takes over; "HSP wrong"
+   *  or U brings back what was up. */
+  async function dictCheck(text: string) {
+    const q = dictionaryQuery(text);
+    if (q === null) return;
+    const now = Date.now();
+    const d = dictRef.current;
+    const word = q || (now - d.at < DICT_RECALL_MS ? d.word : "");
+    if (!word) return;
+    if (q) {
+      d.word = q;
+      d.at = now;
+    }
+    if (d.shown[word] && now - d.shown[word] < DICT_REPEAT_MS) return;
+    const def = await invoke<Definition | null>("define_word", { word }).catch(() => null);
+    if (!def) return;
+    d.shown[word] = Date.now();
+    logEvent("info", "definition: " + def.word);
+    if (holdRef.current) {
+      setMicStatus("He asked what “" + def.word + "” means. Hold is on, so the definition is not shown.");
+      return;
+    }
+    const sources = [
+      def.senses.length ? "Open English WordNet" : "",
+      def.bible ? "Easton’s Bible Dictionary" : "",
+      def.originals.length ? "Strong’s Concordance" : "",
+    ].filter(Boolean);
+    undoRef.current = { before: slideRef.current, label: "definition of " + def.word, at: Date.now() };
+    const s = await invoke<Slide>("show_slide", { kind: "definition", title: def.word, body: JSON.stringify(def), sub: sources.join(" · ") });
+    setSlide(s);
+    slideRef.current = s;
+    setMicStatus("Definition up: " + def.word + ". Any new verse takes over.");
+  }
+
   /** Readings named in a row go on the list; the first stays up, the rest wait. */
   function addList(hits: VerseHit[]) {
     const now = Date.now();
@@ -2033,6 +2075,7 @@ export default function App() {
     noteFromLine(stRef.current, cleaned);
     sync();
     if (!find) return;
+    void dictCheck(cleaned);
     void detect(cleaned, line);
     void quoteCheck(cleaned);
   }

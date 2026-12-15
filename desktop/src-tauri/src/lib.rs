@@ -25,6 +25,13 @@ fn lookup(input: String, translation: Option<String>) -> Vec<VerseHit> {
     engine().lookup(&input, translation.as_deref())
 }
 
+/// A word's everyday, Bible-dictionary and original-language meanings
+/// ("what is the meaning of master?"), or None when none has it.
+#[tauri::command]
+fn define_word(word: String) -> Option<preso_core::dict::Definition> {
+    preso_core::dict::define(&word)
+}
+
 /// Live-transcript lookup that follows the open passage ("verse 6 says...").
 /// Final transcripts commit; partials only read the context.
 #[tauri::command]
@@ -412,6 +419,7 @@ pub fn run() {
             reset_live,
             set_live_context,
             verse_at,
+            define_word,
             recite,
             quote_verse,
             named_refs,

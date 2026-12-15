@@ -341,3 +341,25 @@
   max-height: 55%;
   object-fit: contain;
 }
+
+/* A word's meanings (kind "definition"): everyday, Bible dictionary, original language. */
+.definition .defs { max-width: 80%; text-align: left; display: flex; flex-direction: column; gap: calc(1.6cqw * var(--ts, 1));
+}
+
+.deflabel { font-family: Georgia, serif; font-size: calc(1.2cqw * var(--ts, 1)); letter-spacing: 0.24em; text-transform: uppercase; color: #e9c465; margin-bottom: calc(0.5cqw * var(--ts, 1));
+}
+
+.defsenses, .deforig { margin: 0; padding-left: calc(2.4cqw * var(--ts, 1));
+}
+
+.defsenses li, .deforig li, .deftext { font-family: Georgia, serif; font-size: calc(1.8cqw * var(--ts, 1)); color: #f3ecdc; line-height: 1.4; margin: calc(0.3cqw * var(--ts, 1)) 0;
+}
+
+.defpos { font-style: italic; opacity: 0.7;
+}
+
+.deflemma { font-size: 1.1em;
+}
+
+.defnum { opacity: 0.6; font-size: 0.85em;
+}
