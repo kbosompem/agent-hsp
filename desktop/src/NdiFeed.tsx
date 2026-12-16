@@ -125,6 +125,9 @@ export default function NdiFeed({ slide, theme }: { slide: Slide | null; theme: 
   const bgKind = theme?.bgKind === "video" && ff && isLocal(theme.video) ? "video" : theme?.bgKind === "image" && ff && isLocal(theme.image) ? "image" : "none";
   const bgUrl = bgKind === "video" ? theme?.video ?? "" : bgKind === "image" ? theme?.image ?? "" : "";
   const fullTheme: OutputTheme | null = theme ? { ...theme, bare: bgKind !== "none" } : null;
+  // The newest background, for a redraw queued while one was running.
+  const bgRef = useRef({ kind: bgKind, url: bgUrl });
+  bgRef.current = { kind: bgKind, url: bgUrl };
   const on = prefs.full || prefs.lower;
 
   useEffect(() => {
@@ -148,8 +151,8 @@ export default function NdiFeed({ slide, theme }: { slide: Slide | null; theme: 
             const px = await domToPixel(node, { width: W, height: H, scale: 1 });
             const headers: Record<string, string> = {
               "x-target": target,
-              "x-bg-kind": target === "full" ? bgKind : "none",
-              "x-bg": target === "full" ? encodeURIComponent(bgUrl) : "",
+              "x-bg-kind": target === "full" ? bgRef.current.kind : "none",
+              "x-bg": target === "full" ? encodeURIComponent(bgRef.current.url) : "",
             };
             await invoke("ndi_frame", new Uint8Array(px.buffer, px.byteOffset, px.byteLength), { headers });
           }

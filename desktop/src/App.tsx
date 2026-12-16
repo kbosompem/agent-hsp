@@ -31,6 +31,7 @@ import MediaLibrary from "./MediaLibrary";
 import Setup from "./Setup";
 import ProjectorMenu from "./ProjectorMenu";
 import NdiFeed from "./NdiFeed";
+import PhoneFeed from "./PhoneFeed";
 import AiSettings, { LlmSettings } from "./AiSettings";
 import { AiBookQuote, AiExtra, AiLine, AiOutline, AiSummary, SUMMARY_SYSTEM, parseSummary, summaryMarkdown, summaryMessage, versesMarkdown } from "./lib/aisummary";
 import { logEvent } from "./lib/log";
@@ -2617,6 +2618,7 @@ export default function App() {
           </div>
           <ProjectorMenu open={projectorOpen} />
           <NdiFeed slide={slide} theme={liveTheme} />
+          <PhoneFeed slide={slide} theme={liveTheme} listening={listening} held={held} />
         </header>
 
         {listening && inputLost && (

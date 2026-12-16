@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07090e">
+<title>Agent HSP · Live</title>
+<style>
+  :root { color-scheme: dark; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: #07090e; color: #e5e7eb; font: 15px/1.4 -apple-system, system-ui, "Segoe UI", sans-serif; }
+  body { min-height: 100dvh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 14px calc(10px) 14px; padding-top: max(10px, env(safe-area-inset-top)); }
+  header b { font-size: 13px; letter-spacing: .18em; text-transform: uppercase; color: #9ca3af; font-weight: 600; }
+  #dot { width: 9px; height: 9px; border-radius: 50%; background: #6b7280; margin-left: auto; }
+  #dot.ok { background: #22c55e; }
+  #dot.bad { background: #ef4444; }
+  #conn { font-size: 12px; color: #9ca3af; }
+  main { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 0 10px; }
+  .frame { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px #1f2937; }
+  .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #empty { position: absolute; inset: 0; display: grid; place-items: center; color: #6b7280; font-size: 14px; }
+  #info { padding: 14px 6px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #label { font-size: 18px; font-weight: 600; color: #f3ecdc; margin-right: auto; }
+  .chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: #1f2937; color: #d1d5db; }
+  .chip.on { background: #14532d; color: #bbf7d0; }
+  .chip.hold { background: #713f12; color: #fde68a; }
+  footer { padding: 8px 14px max(12px, env(safe-area-inset-bottom)); font-size: 12px; color: #6b7280; text-align: center; }
+  @media (orientation: landscape) and (max-height: 500px) { header, #info, footer { display: none; } main { padding: 0; } .frame { border-radius: 0; height: 100dvh; width: auto; margin: 0 auto; } }
+</style>
+</head>
+<body>
+<header><b>Agent HSP · Live</b><span id="conn">connecting…</span><span id="dot"></span></header>
+<main>
+  <div class="frame"><img id="img" alt="What is on the projector"><div id="empty">Nothing sent yet</div></div>
+  <div id="info"><span id="label"></span><span id="listen" class="chip">not listening</span><span id="hold" class="chip hold" hidden>HOLD</span></div>
+</main>
+<footer>Tap to keep this screen awake · turn the phone sideways for full screen</footer>
+<script>
+  const img = document.getElementById("img"), empty = document.getElementById("empty");
+  const dot = document.getElementById("dot"), conn = document.getElementById("conn");
+  const label = document.getElementById("label"), listen = document.getElementById("listen"), hold = document.getElementById("hold");
+  let v = 0, lastOk = 0;
+  function show(info) {
+    if (!info) return;
+    label.textContent = info.label || "";
+    listen.textContent = info.listening ? "listening" : "not listening";
+    listen.className = "chip" + (info.listening ? " on" : "");
+    hold.hidden = !info.held;
+  }
+  function loadFrame(n) {
+    const next = new Image();
+    next.onload = () => { img.src = next.src; empty.hidden = true; };
+    next.src = "/frame.jpg?v=" + n;
+  }
+  async function loop() {
+    for (;;) {
+      try {
+        const r = await fetch("/wait?v=" + v, { cache: "no-store" });
+        const j = await r.json();
+        lastOk = Date.now();
+        if (j.v !== v) { v = j.v; if (v > 0) loadFrame(v); show(j.info); }
+      } catch (e) {
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+  }
+  setInterval(() => {
+    const ok = Date.now() - lastOk < 25000;
+    dot.className = ok ? "ok" : "bad";
+    conn.textContent = ok ? "live" : "reconnecting…";
+  }, 1000);
+  // Keep the phone awake while watching (needs a tap on iPhone).
+  let lock = null;
+  async function wake() { try { if ("wakeLock" in navigator && !lock) { lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => (lock = null)); } } catch (e) {} }
+  document.addEventListener("click", wake);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && wake());
+  loop();
+</script>
+</body>
+</html>

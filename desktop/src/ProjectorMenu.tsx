@@ -1,7 +1,8 @@
 // The Projector menu in the console header: find the projector window, reload
 // or close it, and choose the display it fills. Turns red when the projector
 // window is closed, so a lost projector is never silent.
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import { invoke } from "@tauri-apps/api/core";
 import { Projector } from "lucide-react";
 import { toast } from "sonner";
@@ -18,6 +19,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { setNdiPrefs, useNdi } from "./NdiFeed";
+import { setPhoneEnabled, usePhone } from "./PhoneFeed";
 
 type Display = { index: number; name: string; width: number; height: number; primary: boolean; projector: boolean };
 
@@ -26,6 +28,13 @@ const run = (cmd: string, args?: Record<string, unknown>) => void invoke(cmd, ar
 export default function ProjectorMenu({ open }: { open: boolean }) {
   const [displays, setDisplays] = useState<Display[]>([]);
   const ndi = useNdi();
+  const phone = usePhone();
+  const phoneUrl = phone.enabled ? phone.status?.url ?? null : null;
+  const [qr, setQr] = useState("");
+  useEffect(() => {
+    if (!phoneUrl) return setQr("");
+    void QRCode.toDataURL(phoneUrl, { margin: 1, width: 160 }).then(setQr).catch(() => setQr(""));
+  }, [phoneUrl]);
   const out = (t: "full" | "lower") => ndi.status?.outputs.find((o) => o.target === t);
   const seen = (t: "full" | "lower") => {
     const o = out(t);
@@ -64,6 +73,25 @@ export default function ProjectorMenu({ open }: { open: boolean }) {
           </DropdownMenuItem>
         ))}
         <DropdownMenuItem onSelect={() => run("identify_displays")}>Which display is which? (numbers for 4 s, never over a filled projector)</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>Phone view</DropdownMenuLabel>
+        <DropdownMenuCheckboxItem checked={phone.enabled} onSelect={(e) => e.preventDefault()} onCheckedChange={(c) => setPhoneEnabled(!!c)}>
+          Show what is on the projector on a phone
+          {phone.enabled && phone.status?.watching && <DropdownMenuShortcut>watching</DropdownMenuShortcut>}
+        </DropdownMenuCheckboxItem>
+        {phone.enabled && phone.status?.error && (
+          <DropdownMenuLabel className="whitespace-normal text-xs font-normal text-destructive">{phone.status.error}</DropdownMenuLabel>
+        )}
+        {phoneUrl && (
+          <div className="flex items-center gap-3 px-2 py-1.5">
+            {qr && <img src={qr} alt="" className="size-24 rounded bg-white" />}
+            <div className="text-xs text-muted-foreground">
+              Scan with the phone's camera, or open
+              <div className="mt-1 select-all font-mono text-sm text-foreground">{phoneUrl}</div>
+              on the same Wi-Fi as this computer.
+            </div>
+          </div>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuLabel>NDI® output to vMix, OBS or ProPresenter</DropdownMenuLabel>
         <DropdownMenuCheckboxItem checked={ndi.prefs.full} onSelect={(e) => e.preventDefault()} onCheckedChange={(c) => setNdiPrefs({ full: !!c })}>

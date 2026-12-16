@@ -88,6 +88,11 @@ The theme travels separately. The console sends an `output-theme` event straight
 - One whisper state is created per listening session and reused.
 - A "generation" counter lets Stop cancel results that were still being transcribed.
 
+### Phone view (`src-tauri/src/remote.rs`, `remote.html`, `src/PhoneFeed.tsx`)
+
+- `PhoneFeed` draws the live slide offscreen at 1280×720 on each change (slide, look, listening, Hold) with modern-screenshot (`domToJpeg`) and sends the JPEG to `remote_frame` as a raw IPC body, with a small JSON description in the `x-info` header.
+- `remote.rs` runs a tiny_http server on 0.0.0.0, port 4747 (or the next free one to 4757). `/` is `remote.html` (built in); `/frame.jpg` is the latest picture; `/wait?v=N` is a long poll that answers as soon as the version passes N, or after 20 s. Each request gets its own thread. Watch-only: nothing a phone sends changes the app.
+
 ### NDI® output (`src-tauri/src/ndi.rs`, `src/NdiFeed.tsx`)
 
 NDI® is a registered trademark of Vizrt NDI AB (https://ndi.video).

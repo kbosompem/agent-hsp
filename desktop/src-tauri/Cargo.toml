@@ -31,6 +31,7 @@ sherpa-onnx = { git = "https://github.com/k2-fsa/sherpa-onnx", rev = "99ddefaa92
 tar = { version = "0.4", optional = true }
 bzip2 = { version = "0.4", optional = true }
 grafton-ndi = { version = "3", default-features = false }
+tiny_http = "0.12"
 
 [features]
 nemotron = ["dep:sherpa-onnx", "dep:tar", "dep:bzip2"]

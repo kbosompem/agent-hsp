@@ -10,6 +10,7 @@ pub mod bundle;
 pub mod backgrounds;
 pub mod media;
 pub mod ndi;
+pub mod remote;
 pub mod shemen;
 pub mod log;
 #[cfg(feature = "nemotron")]
@@ -384,6 +385,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(ListenState::new())
         .manage(ndi::NdiState::default())
+        .manage(remote::RemoteState::default())
         .manage(Mutex::new(LiveLookup::new()))
         .setup(|app| {
             migrate_old_app_data(app.handle());
@@ -467,6 +469,9 @@ pub fn run() {
             ndi::ndi_status,
             ndi::ndi_configure,
             ndi::ndi_frame,
+            remote::remote_status,
+            remote::remote_configure,
+            remote::remote_frame,
             projector::projector_show,
             projector::projector_reopen,
             projector::projector_close,

@@ -29,6 +29,8 @@ A checklist for the person at the projection desk. Keep it next to the laptop.
 
 ## During the service
 
+- To watch the projector from your phone: Projector menu (top right), tick "Phone view", and scan the QR code with the phone's camera (or type the address shown). The phone must be on the same Wi-Fi as this computer. The page shows the projector picture within a second of each change, the verse reference, and whether the app is listening or on Hold. Tap once to keep the phone awake; turn it sideways for full screen. The first time, macOS may ask whether Agent HSP may accept incoming network connections: choose Allow. It is watch-only: nothing on the phone can change the screen.
+
 | Key | What it does |
 |---|---|
 | → or Page Down | Next slide (a presentation clicker works) |
