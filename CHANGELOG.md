@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
 ### Added
 
 - Phone view: watch the projector from a phone. Projector menu, "Phone view", then scan the QR code (or open the address shown) on the same Wi-Fi. The page shows the projector picture within a second of each change, the verse reference, and whether the app is listening or on Hold; it keeps the phone awake after a tap and goes full screen sideways. Watch-only. The app serves it on port 4747 (or the next free one up to 4757).
@@ -202,7 +204,8 @@ First version, released as "AMC Preso".
 - Light and dark console themes.
 - GitHub Actions workflow that builds macOS and Windows installers on every push to `main`.
 
-[Unreleased]: https://github.com/kbosompem/agent-hsp/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/kbosompem/agent-hsp/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/kbosompem/agent-hsp/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/kbosompem/agent-hsp/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/kbosompem/agent-hsp/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/kbosompem/agent-hsp/compare/v0.2.0...v0.3.0
