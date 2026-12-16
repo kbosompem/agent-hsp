@@ -97,7 +97,16 @@ const handlers: Record<string, (a: any) => unknown> = {
   quote_verse: (a) => lookup(a.label.replace(/:/, " "))[0] ?? null,
   recite: () => null,
   log_event: () => null,
+  // NDI output: frames the console draws land in window.__hspNdiFrames.
+  ndi_configure: (a) => ndiStatus(a),
+  ndi_status: () => ndiStatus(null),
+  ndi_frame: (a) => (((window as any).__hspNdiFrames ??= []).push(a), null),
 };
+
+function ndiStatus(a: any) {
+  const outputs = a ? [a.full && "full", a.lower && "lower"].filter(Boolean).map((target) => ({ target, name: "Agent HSP", connections: 1, error: null })) : [];
+  return { available: true, error: null, ffmpeg: false, outputs };
+}
 
 mockWindows("main");
 mockIPC(

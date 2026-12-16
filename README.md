@@ -42,6 +42,7 @@ On first use, click **Load model** to download the speech model (466 MB `small.e
 - Instant show on the projector, light/dark operator themes, output theme designer with auto-generated styling from any background image
 - Projector text scales with the screen, with a text-size control (Theme slider, A- / A+ on the console preview)
 - Whisper speech-to-text (tiny.en / base.en / small.en) running natively via whisper.cpp: Metal GPU on macOS, CPU on Windows. Default: small.en on Mac, base.en on Windows
+- NDI® output for livestream switchers (vMix, OBS, ProPresenter): the slide as the room sees it, and a lower third with a transparent background for keying, sent at 1920×1080, 30 fps. Needs the free NDI Runtime from https://ndi.video. NDI® is a registered trademark of Vizrt NDI AB.
 - CI: a GitHub Actions workflow builds the macOS DMG and Windows NSIS installer on every push to `main`
 
 ## In flight

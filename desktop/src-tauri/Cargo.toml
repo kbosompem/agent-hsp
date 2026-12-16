@@ -30,6 +30,7 @@ sherpa-onnx = { git = "https://github.com/k2-fsa/sherpa-onnx", rev = "99ddefaa92
 # Unpacking the Nemotron model download (.tar.bz2) without a system tar.
 tar = { version = "0.4", optional = true }
 bzip2 = { version = "0.4", optional = true }
+grafton-ndi = { version = "3", default-features = false }
 
 [features]
 nemotron = ["dep:sherpa-onnx", "dep:tar", "dep:bzip2"]

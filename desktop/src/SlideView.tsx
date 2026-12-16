@@ -31,6 +31,9 @@ export type OutputTheme = {
   /** File name of the background in the app data backgrounds/ folder
    * (stock downloads and the church's own), for service bundles. */
   bgFile?: string;
+  /** NDI output only: leave out the picture or video background (the app
+   * lays it under the slide itself) but keep the darkening overlay. */
+  bare?: boolean;
 };
 
 export type CornerPos = "tl" | "tr" | "bl" | "br";
@@ -190,8 +193,8 @@ function Background({ t, still }: { t: OutputTheme | null; still?: boolean }) {
   if (!t) return null;
   return (
     <>
-      {t.bgKind === "video" && t.video && !still && <LoopingVideo key={t.video} src={t.video} />}
-      {t.bgKind === "video" && still && t.videoPoster && (
+      {t.bgKind === "video" && t.video && !still && !t.bare && <LoopingVideo key={t.video} src={t.video} />}
+      {t.bgKind === "video" && still && !t.bare && t.videoPoster && (
         <img src={t.videoPoster} alt="" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
       )}
       {(t.bgKind === "image" || t.bgKind === "video") && t.overlay > 0 && (
@@ -204,6 +207,7 @@ function Background({ t, still }: { t: OutputTheme | null; still?: boolean }) {
 function bgStyle(t: OutputTheme | null): CSSProperties {
   const base: any = { "--ts": t?.textScale ?? 1 };
   if (!t) return base;
+  if (t.bare && (t.bgKind === "image" || t.bgKind === "video")) return { ...base, background: "transparent" };
   if (t.bgKind === "image" && t.image) {
     return { ...base, backgroundImage: "url(" + t.image + ")", backgroundSize: "cover", backgroundPosition: "center" };
   }

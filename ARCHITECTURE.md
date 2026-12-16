@@ -88,6 +88,15 @@ The theme travels separately. The console sends an `output-theme` event straight
 - One whisper state is created per listening session and reused.
 - A "generation" counter lets Stop cancel results that were still being transcribed.
 
+### NDI® output (`src-tauri/src/ndi.rs`, `src/NdiFeed.tsx`)
+
+NDI® is a registered trademark of Vizrt NDI AB (https://ndi.video).
+
+- `NdiFeed` mounts offscreen in the console when either source is on. On each slide or theme change it draws the live slide at 1920×1080 (the same `SlideView`, plus a `LowerThird` layout) and captures it with modern-screenshot (`domToPixel`). The RGBA bytes go to `ndi_frame` as a raw IPC body, with headers naming the source and the background.
+- `ndi.rs` keeps one thread per source (grafton-ndi `Sender`, clocked at 30 fps) that sends the latest picture every frame. Picture and video backgrounds on this computer are decoded with ffmpeg (a looping `rawvideo` pipe for video) and blended under the slide here, so the console never streams frames over IPC; the console then draws the slide with `theme.bare` (no background, overlay kept). Output is RGBX; the lower third is RGBA so receivers can key it.
+- The runtime is loaded at run time, never bundled (the repository has no licence yet that could carry NDI's terms): next to the app, `NDI_RUNTIME_DIR_V6`, the app data `ndi/` folder, then the installers' usual paths. Signed Mac builds carry `disable-library-validation` for it.
+- `shots/mock.ts` answers the NDI commands and keeps drawn frames in `window.__hspNdiFrames`, so the drawing can be checked in Playwright's WebKit.
+
 ### 3b. Nemotron streaming engine (optional, `nemotron.rs`)
 
 - Built only with the `nemotron` Cargo feature (`npm run build:nemotron`, `npm run dev:nemotron`). It needs the native sherpa-onnx libraries from `scripts/sherpa/build.sh`, which builds a pinned commit of sherpa-onnx main into `desktop/vendor/` (not in git); `desktop/.cargo/config.toml` points the Rust crate at them.

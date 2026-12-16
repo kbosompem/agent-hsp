@@ -363,3 +363,25 @@
 
 .defnum { opacity: 0.6; font-size: 0.85em;
 }
+
+/* NDI lower third (NdiFeed.tsx): text in a band at the bottom, the rest transparent for keying. */
+.slide.lower { justify-content: flex-end; padding: 0 6% 5%;
+}
+
+.lowerband { width: 100%; text-align: left; background: rgba(8, 12, 20, 0.82); border-left: calc(0.5cqw * var(--ts, 1)) solid; border-radius: calc(0.4cqw * var(--ts, 1)); padding: calc(1.4cqw * var(--ts, 1)) calc(2cqw * var(--ts, 1));
+}
+
+.lowertext { font-family: Georgia, "Times New Roman", serif; color: #f6f1e4; line-height: 1.35;
+}
+
+.lowertext.xl { font-size: calc(2.4cqw * var(--ts, 1));
+}
+
+.lowertext.lg { font-size: calc(2cqw * var(--ts, 1));
+}
+
+.lowertext.md { font-size: calc(1.6cqw * var(--ts, 1));
+}
+
+.lowerref { font-family: Georgia, serif; font-size: calc(1.15cqw * var(--ts, 1)); letter-spacing: 0.24em; text-transform: uppercase; margin-top: calc(0.6cqw * var(--ts, 1));
+}

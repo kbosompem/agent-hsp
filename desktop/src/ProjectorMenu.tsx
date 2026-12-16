@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -16,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { setNdiPrefs, useNdi } from "./NdiFeed";
 
 type Display = { index: number; name: string; width: number; height: number; primary: boolean; projector: boolean };
 
@@ -23,6 +25,14 @@ const run = (cmd: string, args?: Record<string, unknown>) => void invoke(cmd, ar
 
 export default function ProjectorMenu({ open }: { open: boolean }) {
   const [displays, setDisplays] = useState<Display[]>([]);
+  const ndi = useNdi();
+  const out = (t: "full" | "lower") => ndi.status?.outputs.find((o) => o.target === t);
+  const seen = (t: "full" | "lower") => {
+    const o = out(t);
+    if (!o) return "";
+    if (o.error) return "error";
+    return o.connections ? o.connections + (o.connections === 1 ? " viewer" : " viewers") : "on";
+  };
   return (
     <DropdownMenu onOpenChange={(o) => o && void invoke<Display[]>("list_displays").then(setDisplays).catch(() => setDisplays([]))}>
       <DropdownMenuTrigger asChild>
@@ -54,6 +64,29 @@ export default function ProjectorMenu({ open }: { open: boolean }) {
           </DropdownMenuItem>
         ))}
         <DropdownMenuItem onSelect={() => run("identify_displays")}>Which display is which? (numbers for 4 s, never over a filled projector)</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>NDI® output to vMix, OBS or ProPresenter</DropdownMenuLabel>
+        <DropdownMenuCheckboxItem checked={ndi.prefs.full} onSelect={(e) => e.preventDefault()} onCheckedChange={(c) => setNdiPrefs({ full: !!c })}>
+          {ndi.prefs.name} Output · the slide as the room sees it
+          {ndi.prefs.full && <DropdownMenuShortcut>{seen("full")}</DropdownMenuShortcut>}
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem checked={ndi.prefs.lower} onSelect={(e) => e.preventDefault()} onCheckedChange={(c) => setNdiPrefs({ lower: !!c })}>
+          {ndi.prefs.name} Lower third · verses over a transparent background
+          {ndi.prefs.lower && <DropdownMenuShortcut>{seen("lower")}</DropdownMenuShortcut>}
+        </DropdownMenuCheckboxItem>
+        {ndi.status && !ndi.status.available && ndi.status.error && (
+          <DropdownMenuItem onSelect={() => run("open_url", { url: navigator.platform.startsWith("Win") ? "http://ndi.link/NDIRedistV6" : "http://ndi.link/NDIRedistV6Apple" })}>
+            <span className="whitespace-normal text-xs text-destructive">{ndi.status.error}</span>
+          </DropdownMenuItem>
+        )}
+        {(ndi.prefs.full || ndi.prefs.lower) && ndi.status?.available && !ndi.status.ffmpeg && (
+          <DropdownMenuLabel className="whitespace-normal text-xs font-normal text-muted-foreground">
+            Without ffmpeg a motion background goes out as its still picture.
+          </DropdownMenuLabel>
+        )}
+        <DropdownMenuItem onSelect={() => run("open_url", { url: "https://ndi.video" })}>
+          <span className="whitespace-normal text-xs text-muted-foreground">About NDI at ndi.video. NDI® is a registered trademark of Vizrt NDI AB.</span>
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onSelect={() => {

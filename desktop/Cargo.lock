@@ -25,6 +25,7 @@ version = "0.3.2"
 dependencies = [
  "bzip2 0.4.4",
  "cpal",
+ "grafton-ndi",
  "objc2",
  "preso-core",
  "serde",
@@ -1434,6 +1435,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "grafton-ndi"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64d39f75651c04f7e9610b4a6780505287f2153860ca1d172e6b0f741955d295"
+dependencies = [
+ "libc",
+ "libloading 0.9.1",
+ "parking_lot",
+ "thiserror 2.0.21",
+ "windows-sys 0.60.2",
+]
+
+[[package]]
 name = "gtk"
 version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2087,6 +2101,16 @@ name = "libloading"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link",
+]
+
+[[package]]
+name = "libloading"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
  "windows-link",

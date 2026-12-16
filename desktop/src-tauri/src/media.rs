@@ -250,7 +250,7 @@ fn ytdlp(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// ffmpeg from the usual install places (apps started from the Dock do not
 /// see the shell's PATH) or the app's tools folder.
-fn ffmpeg(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn ffmpeg(app: &AppHandle) -> Option<PathBuf> {
     let name = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
     let mut dirs: Vec<PathBuf> = vec![];
     if let Ok(t) = tools_dir(app) {

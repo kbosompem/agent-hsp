@@ -16,7 +16,9 @@ A checklist for the person at the projection desk. Keep it next to the laptop.
 
 7. Media page: search YouTube or add files into the five folders. Click a result's picture (or a library item's eye button) to preview it on this computer before you download or show it; the preview starts with the sound off. On the Service page, add Video or Audio items, or give any item "Background audio" (for example piano under the prayer topics); it keeps playing across items until an item says "fade out and stop" or you press Fade out on the player bar.
 
-8. Bibles page, "Preacher's books": import Dag Heward-Mills's books once. On dagbooks.org choose English, then "Download All Books" (it asks for your name and contact details), and import the zip file with "Import books". The books stay on this computer.
+8. NDI® output to the livestream (optional; NDI® is a registered trademark of Vizrt NDI AB, see https://ndi.video). On the computer running Agent HSP, install the free NDI Runtime (Mac: http://ndi.link/NDIRedistV6Apple, Windows: http://ndi.link/NDIRedistV6) or NDI Tools from https://ndi.video/tools. Then Projector menu (top right), under "NDI output", tick "Output" (the slide as the room sees it) and/or "Lower third" (verses and lyrics in a band at the bottom, the rest transparent so the switcher can key it over a camera). In vMix, OBS (with the DistroAV plugin) or ProPresenter on the same network, add the NDI source "<this computer> (Agent HSP Output)" or "(Agent HSP Lower third)". The menu shows how many receivers are watching. A motion background moves on the stream when ffmpeg is installed (the same ffmpeg HD video downloads use); without it the stream shows its still picture. A media video played as a slide goes out as black for now.
+
+9. Bibles page, "Preacher's books": import Dag Heward-Mills's books once. On dagbooks.org choose English, then "Download All Books" (it asks for your name and contact details), and import the zip file with "Import books". The books stay on this computer.
 
 ## Sunday, 30 minutes before
 
