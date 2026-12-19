@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Fixed
 
 - Windows: empty black windows titled with a path in the Roaming folder no longer open during YouTube searches, previews and downloads. They belonged to the YouTube downloader, and closing one stopped the download.
-- Windows: YouTube videos failed to download with "Requested format is not available" on computers without ffmpeg. The app now gets ffmpeg by itself, once (88 MB). On a Mac without it, the message says what to install.
+- Windows: YouTube videos failed to download with "Requested format is not available" on computers without ffmpeg. The app now gets ffmpeg by itself, once (100 MB, checked to be the exact file expected). On a Mac without it, the message says what to install.
 
 ## [0.5.0] - 2026-12-19
 

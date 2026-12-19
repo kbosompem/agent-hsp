@@ -281,8 +281,12 @@ pub(crate) fn ffmpeg(app: &AppHandle) -> Option<PathBuf> {
     dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
-/// ffmpeg, fetched first on Windows if this computer has none: yt-dlp's own
-/// build, 88 MB, once.
+/// The one ffmpeg build the app will run, and the SHA-256 it must have. A new
+/// version needs both lines changed. (gyan.dev keeps every release online.)
+const FFMPEG_URL: &str = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build-shared.zip";
+const FFMPEG_SHA256: &str = "d010a19b78d5eae62dca8d4c7f195acd56dae8ed6fb85f72821edd9437da2898";
+
+/// ffmpeg, fetched first on Windows if this computer has none: 100 MB, once.
 fn ffmpeg_or_fetch(app: &AppHandle) -> Option<PathBuf> {
     static LOCK: Mutex<()> = Mutex::new(());
     let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -292,7 +296,7 @@ fn ffmpeg_or_fetch(app: &AppHandle) -> Option<PathBuf> {
     if !cfg!(target_os = "windows") {
         return None;
     }
-    let _ = app.emit("media-progress", serde_json::json!({ "id": "", "status": "Getting ffmpeg, which joins a video's picture and sound (88 MB, once)…" }));
+    let _ = app.emit("media-progress", serde_json::json!({ "id": "", "status": "Getting ffmpeg, which joins a video's picture and sound (100 MB, once)…" }));
     if let Err(e) = fetch_ffmpeg(&tools_dir(app).ok()?) {
         crate::log::error(&format!("ffmpeg install failed: {}", e));
     }
@@ -301,16 +305,31 @@ fn ffmpeg_or_fetch(app: &AppHandle) -> Option<PathBuf> {
 
 fn fetch_ffmpeg(tools: &Path) -> Result<(), String> {
     let zip = tools.join("ffmpeg.zip.part");
-    let resp = ureq::get("https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip")
-        .call()
-        .map_err(|e| e.to_string())?;
-    let mut f = std::fs::File::create(&zip).map_err(|e| e.to_string())?;
-    let r = std::io::copy(&mut resp.into_reader(), &mut f).map_err(|e| e.to_string()).and_then(|_| {
-        drop(f);
-        unpack_ffmpeg(&zip, tools)
-    });
+    let resp = ureq::get(FFMPEG_URL).call().map_err(|e| e.to_string())?;
+    let r = save_checked(&mut resp.into_reader(), &zip, FFMPEG_SHA256).and_then(|_| unpack_ffmpeg(&zip, tools));
     let _ = std::fs::remove_file(&zip);
     r
+}
+
+/// Save a download, and fail unless it is exactly the file expected.
+fn save_checked(from: &mut impl std::io::Read, to: &Path, sha256: &str) -> Result<(), String> {
+    use sha2::Digest;
+    let mut f = std::fs::File::create(to).map_err(|e| e.to_string())?;
+    let mut hash = sha2::Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = from.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+        std::io::Write::write_all(&mut f, &buf[..n]).map_err(|e| e.to_string())?;
+    }
+    let got = format!("{:x}", hash.finalize());
+    if got != sha256 {
+        return Err(format!("the download is not the expected file (SHA-256 {})", got));
+    }
+    Ok(())
 }
 
 /// Take the programs and libraries out of the zip's bin folder into
@@ -587,6 +606,24 @@ pub fn media_tools(app: AppHandle) -> serde_json::Value {
 mod ffmpeg_tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_changed_download_is_refused() {
+        let f = std::env::temp_dir().join(format!("hsp-sha-{}", std::process::id()));
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(save_checked(&mut &b"abc"[..], &f, abc).is_ok());
+        assert!(save_checked(&mut &b"abd"[..], &f, abc).is_err());
+        let _ = std::fs::remove_file(&f);
+    }
+
+    /// The real download: HSP_FFMPEG_DIR=<empty folder> cargo test -- --ignored real_ffmpeg
+    #[test]
+    #[ignore]
+    fn real_ffmpeg_download() {
+        let d = PathBuf::from(std::env::var("HSP_FFMPEG_DIR").unwrap());
+        fetch_ffmpeg(&d).unwrap();
+        assert!(d.join("ffmpeg/ffmpeg.exe").is_file() && !d.join("ffmpeg.zip.part").exists());
+    }
 
     #[test]
     fn unpacks_only_what_ffmpeg_needs() {

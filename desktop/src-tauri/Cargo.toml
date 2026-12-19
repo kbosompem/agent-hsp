@@ -32,6 +32,8 @@ tar = { version = "0.4", optional = true }
 bzip2 = { version = "0.4", optional = true }
 grafton-ndi = { version = "3", default-features = false }
 tiny_http = "0.12"
+# Checks the ffmpeg download is the exact file expected.
+sha2 = "0.10"
 # Total memory, to turn light mode on by itself.
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 

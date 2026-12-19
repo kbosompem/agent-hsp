@@ -30,6 +30,7 @@ dependencies = [
  "preso-core",
  "serde",
  "serde_json",
+ "sha2",
  "sherpa-onnx",
  "sysinfo",
  "tar",
