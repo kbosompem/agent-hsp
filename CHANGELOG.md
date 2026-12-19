@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-19
+
 ### Added
 
 - Light mode for slower computers (Settings): Auto, On or Off. The console shows videos and motion backgrounds as still pictures, and YouTube videos download at 720p. The projector still plays them. Auto turns it on with 4 processor threads or fewer, or 8 GB of memory or less.
@@ -212,7 +214,8 @@ First version, released as "AMC Preso".
 - Light and dark console themes.
 - GitHub Actions workflow that builds macOS and Windows installers on every push to `main`.
 
-[Unreleased]: https://github.com/kbosompem/agent-hsp/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/kbosompem/agent-hsp/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/kbosompem/agent-hsp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kbosompem/agent-hsp/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/kbosompem/agent-hsp/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/kbosompem/agent-hsp/compare/v0.3.0...v0.3.1
