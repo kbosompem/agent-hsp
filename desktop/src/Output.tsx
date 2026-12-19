@@ -38,12 +38,12 @@ export default function Output() {
       e.preventDefault();
     };
     document.addEventListener("keydown", onKey);
-    // A refused background video: ask the app to start it (see projector_play), at most every second.
+    // A refused background video: ask the app to start it (see play_media), at most every second.
     let lastAsk = 0;
     setPlayBlockedHandler(() => {
       if (Date.now() - lastAsk < 1000) return;
       lastAsk = Date.now();
-      void invoke("projector_play").catch(() => {});
+      void invoke("play_media").catch(() => {});
     });
     document.addEventListener("dblclick", onDbl);
     return () => {
@@ -56,7 +56,7 @@ export default function Output() {
 
   return (
     <div className="output">
-      <SlideView slide={slide} theme={ot} />
+      <SlideView slide={slide} theme={ot} projector />
     </div>
   );
 }

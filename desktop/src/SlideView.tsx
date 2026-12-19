@@ -3,7 +3,9 @@
 // Styles live in slides.css; sizes scale with the box the slide is drawn in.
 
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { emit, listen } from "@tauri-apps/api/event";
+import { SYNC_MS, type VideoControl, type VideoRole, type VideoSync } from "./lib/videoSync";
 
 export type Slide = { kind: string; title: string; body: string; sub: string };
 
@@ -189,13 +191,16 @@ function density(data: SummaryData | null): string {
   return n <= 2 && chars < 200 ? "compact" : n <= 3 && chars < 420 ? "mid" : "dense";
 }
 
-function Background({ t, still }: { t: OutputTheme | null; still?: boolean }) {
+function Background({ t, still, light }: { t: OutputTheme | null; still?: boolean; light?: boolean }) {
   if (!t) return null;
   return (
     <>
       {t.bgKind === "video" && t.video && !still && !t.bare && <LoopingVideo key={t.video} src={t.video} />}
       {t.bgKind === "video" && still && !t.bare && t.videoPoster && (
         <img src={t.videoPoster} alt="" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+      )}
+      {t.bgKind === "video" && light && !t.videoPoster && t.video && (
+        <video src={t.video + "#t=1"} muted playsInline preload="metadata" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
       )}
       {(t.bgKind === "image" || t.bgKind === "video") && t.overlay > 0 && (
         <div style={{ position: "absolute", inset: 0, background: "rgba(5,8,14," + t.overlay + ")" }} />
@@ -217,36 +222,105 @@ function bgStyle(t: OutputTheme | null): CSSProperties {
 
 const front: CSSProperties = { position: "relative", zIndex: 1 };
 
-/** A video slide (kind "video", body = file URL). Only the projector plays
- * its sound; console previews are muted. "video-control" events
- * (play / pause / restart) drive every copy together. */
-function VideoSlide({ src, still }: { src: string; still?: boolean }) {
+/** A video slide (kind "video", body = file URL). On the projector it plays
+ * picture and sound together, unless the console says it has the sound
+ * (lib/videoSync.ts). Every other copy is muted and follows. */
+function VideoSlide({ src, still, projector }: { src: string; still?: boolean; projector?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
-    // Every on-screen copy is muted (muted video may always autoplay). The
-    // sound comes from the console (VideoSound in App.tsx), which the
-    // operator has clicked, and "video-sync" keeps these copies in step.
     v.muted = true;
     if (still) return;
-    void v.play().catch(() => {});
-    const un = listen<{ src: string; t: number; playing: boolean }>("video-sync", (e) => {
-      const m = e.payload;
-      if (m.src !== src) return;
-      if (m.playing && v.paused) void v.play().catch(() => {});
-      if (!m.playing && !v.paused) v.pause();
+    let gone = false;
+    /** This copy has the sound. */
+    let lead = false;
+    let want = false;
+    let asked = 0;
+    let jumped = 0;
+    const refused = (error: string) => {
+      if (!lead) return;
+      lead = false;
+      v.muted = true;
+      void emit("video-refused", { src, error });
+    };
+    const play = (viaApp = false) => {
+      want = true;
+      void v.play().catch((e) => {
+        const name = String(e?.name || e);
+        if (gone || name === "AbortError") return; // paused or replaced before it started
+        if (name !== "NotAllowedError" || viaApp) return refused(name);
+        // The app may start it where the page may not (see play_media).
+        if (!lead && Date.now() - asked < 5000) return;
+        asked = Date.now();
+        void invoke("play_media").catch((err) => refused(String(err)));
+      });
+    };
+    const pause = () => {
+      want = false;
+      v.pause();
+    };
+    const onPlay = () => want && v.paused && play(true);
+    window.addEventListener("hsp-play", onPlay);
+
+    const follow = (m: VideoSync) => {
+      if (lead || m.src !== src || (projector && m.by === "projector")) return;
+      if (m.playing && v.paused) play();
+      if (!m.playing && !v.paused) pause();
       const drift = v.currentTime - m.t;
-      if (Math.abs(drift) > 0.35) {
-        v.currentTime = m.t;
+      // A jump makes the computer decode from the last key frame. One that is
+      // already behind falls further behind, so never jump again right away.
+      if (Math.abs(drift) > (projector ? 0.35 : 0.5)) {
         v.playbackRate = 1;
-      } else if (m.playing) {
+        if (m.playing && Date.now() - jumped < 3000) return;
+        jumped = Date.now();
+        v.currentTime = m.t;
+      } else if (projector && m.playing) {
         // Small drift: catch up gently instead of jumping.
         v.playbackRate = Math.abs(drift) < 0.04 ? 1 : drift > 0 ? 0.96 : 1.04;
       }
-    });
-    return () => void un.then((f) => f());
-  }, [src, still]);
+    };
+    const subs = [listen<VideoSync>("video-sync", (e) => follow(e.payload))];
+    let clock = 0;
+    if (projector) {
+      const ready = () => {
+        if (!gone) void emit("video-ready", { src });
+      };
+      subs.push(
+        listen<VideoRole>("video-role", (e) => {
+          const m = e.payload;
+          if (m.src !== src) return;
+          lead = m.sound === "projector";
+          v.muted = !lead;
+          if (!lead) return;
+          v.playbackRate = 1;
+          if (Math.abs(v.currentTime - m.t) > 0.35) v.currentTime = m.t;
+          if (m.playing) play();
+          else pause();
+        }),
+        listen<VideoControl>("video-control", (e) => {
+          if (!lead || e.payload.src !== src) return;
+          if (e.payload.action === "pause") return pause();
+          if (e.payload.action === "restart") v.currentTime = 0;
+          play();
+        }),
+        listen<{ src: string }>("video-hello", (e) => {
+          if (e.payload.src === src) ready();
+        })
+      );
+      void Promise.all(subs).then(ready);
+      clock = window.setInterval(() => {
+        if (lead) void emit("video-sync", { src, t: v.currentTime, playing: !v.paused && !v.ended, by: "projector" } satisfies VideoSync);
+      }, SYNC_MS);
+    }
+    return () => {
+      gone = true;
+      window.clearInterval(clock);
+      window.removeEventListener("hsp-play", onPlay);
+      subs.forEach((u) => void u.then((f) => f()));
+      v.pause();
+    };
+  }, [src, still, projector]);
   return (
     <div className="slide idle" style={{ background: "#000" }}>
       <video
@@ -263,9 +337,12 @@ function VideoSlide({ src, still }: { src: string; still?: boolean }) {
   );
 }
 
-/** `still`: draw a motion background as its poster picture (thumbnails).
- * Video slides play muted everywhere; their sound comes from the console. */
-export default function SlideView({ slide, theme, idle, still }: { slide: Slide | null; theme: OutputTheme | null; idle?: ReactNode; still?: boolean }) {
+/** `still`: draw a motion background as its poster picture, and a video as one
+ * frame (thumbnails). `light`: the same for the console's live preview in
+ * light mode, where a background without a poster shows a frame of itself.
+ * `projector`: this is the projector window, which plays a video's sound. */
+export default function SlideView({ slide, theme, idle, still: thumb, light, projector }: { slide: Slide | null; theme: OutputTheme | null; idle?: ReactNode; still?: boolean; light?: boolean; projector?: boolean }) {
+  const still = thumb || light;
   const t = theme;
   const txt: CSSProperties = t ? { color: t.textColor, fontFamily: t.font === "sans" ? "inherit" : undefined } : {};
   const accent: CSSProperties = t ? { color: t.accent } : {};
@@ -279,14 +356,14 @@ export default function SlideView({ slide, theme, idle, still }: { slide: Slide 
     );
   }
 
-  if (slide.kind === "video") return <VideoSlide key={slide.body} src={slide.body} still={still} />;
+  if (slide.kind === "video") return <VideoSlide key={slide.body} src={slide.body} still={still} projector={projector} />;
 
   if (slide.kind === "blank") return <div className="slide idle" style={{ background: "#000" }} />;
 
   if (slide.kind === "logo") {
     return (
       <div className="slide logo" style={bgStyle(t)}>
-        <Background t={t} still={still} />
+        <Background t={t} still={still} light={light} />
         {t?.logoImage ? (
           <img className="logoimage" src={t.logoImage} alt={church} style={front} />
         ) : (
@@ -299,7 +376,7 @@ export default function SlideView({ slide, theme, idle, still }: { slide: Slide 
   if (slide.kind === "text") {
     return (
       <div className="slide text" style={bgStyle(t)}>
-        <Background t={t} still={still} />
+        <Background t={t} still={still} light={light} />
         <Corners t={t} />
         {slide.title && <div className="texttitle" style={{ ...front, ...accent }}>{slide.title}</div>}
         <div className={"textbody " + sizeClass(slide.body)} style={{ ...front, ...txt }}>{slide.body}</div>
@@ -317,7 +394,7 @@ export default function SlideView({ slide, theme, idle, still }: { slide: Slide 
     }
     return (
       <div className="slide summary definition" style={bgStyle(t)}>
-        <Background t={t} still={still} />
+        <Background t={t} still={still} light={light} />
         <Corners t={t} />
         <div className="sumtitle" style={{ ...front, ...accent }}>{slide.title}</div>
         {d && (
@@ -368,7 +445,7 @@ export default function SlideView({ slide, theme, idle, still }: { slide: Slide 
     }
     return (
       <div className={"slide summary " + density(data)} style={bgStyle(t)}>
-        <Background t={t} still={still} />
+        <Background t={t} still={still} light={light} />
         <Corners t={t} />
         <div className="sumtitle" style={{ ...front, ...accent }}>{slide.title}</div>
         {data && data.points ? (
@@ -410,7 +487,7 @@ export default function SlideView({ slide, theme, idle, still }: { slide: Slide 
       const size = sizeClass("x".repeat(1.5 * Math.max(d.a.text.length, d.b.text.length)));
       return (
         <div className="slide verse" style={bgStyle(t)}>
-          <Background t={t} still={still} />
+          <Background t={t} still={still} light={light} />
           <Corners t={t} />
           <div className={"vpair " + (d.layout === "stack" ? "stack" : "side")} style={front}>
             {[d.a, d.b].map((x, i) => (
@@ -428,7 +505,7 @@ export default function SlideView({ slide, theme, idle, still }: { slide: Slide 
 
   return (
     <div className="slide verse" style={bgStyle(t)}>
-      <Background t={t} still={still} />
+      <Background t={t} still={still} light={light} />
       <Corners t={t} />
       <div className={"vtxt " + sizeClass(slide.body)} style={{ ...front, ...txt }}>{slide.body}</div>
       <div className="vref" style={{ ...front, ...accent }}>

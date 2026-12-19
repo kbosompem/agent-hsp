@@ -279,15 +279,14 @@ pub async fn projector_toggle_fill(app: AppHandle) -> Result<(), String> {
     projector_to_display(app, index, None, !FILLED.load(Ordering::SeqCst)).await
 }
 
-/// The projector page could not start its motion background: under macOS
-/// Low Power Mode WebKit refuses to start any video, muted or not, without a
-/// user action, so it sat on its first frame until someone clicked the
-/// projector. A script the app runs in the page counts as a user action, so
-/// the page asks for this and its "hsp-play" handler starts the videos.
+/// A page could not start a video by itself: under macOS Low Power Mode WebKit
+/// refuses to start any video, muted or not, without a user action, and nobody
+/// clicks the projector. A script the app runs in the page counts as a user
+/// action, sound included, so the page asks for this and its "hsp-play"
+/// handlers start the videos. Runs in the window that asked.
 #[tauri::command]
-pub fn projector_play(app: AppHandle) -> Result<(), String> {
-    let w = app.get_webview_window(LABEL).ok_or("no projector")?;
-    w.eval("window.dispatchEvent(new Event('hsp-play'))").map_err(|e| e.to_string())
+pub fn play_media(window: WebviewWindow) -> Result<(), String> {
+    window.eval("window.dispatchEvent(new Event('hsp-play'))").map_err(|e| e.to_string())
 }
 
 /// Show a large number on every display for a few seconds.

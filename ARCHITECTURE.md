@@ -152,7 +152,9 @@ Quote matching finds a verse the preacher quotes without naming it.
 - Text size follows the screen size and the theme's `textScale` (set by the Theme slider or the A- / A+ buttons on the console preview).
 - Double-click fills the display (`projector_toggle_fill`). It is a borderless window sized to the display (macOS simple fullscreen), not the page's own fullscreen, which put the window in a separate macOS Space where it got lost.
 - `projector.rs` finds, reloads, closes and places the window: the console's Projector menu lists the displays, fills one, and shows each display's number in a small window for four seconds. The console hears `projector-closed` and turns the Projector button red. Keys pressed while the projector has the keyboard come back to the console as `projector-key`, and filling a display hands the keyboard back to the console. Closing a filled projector leaves simple fullscreen first, which brings back the Dock and menu bar.
-- Motion backgrounds under macOS Low Power Mode: WebKit refuses to start any video, even muted, without a user action, and the background sat on its first frame. A refused `play()` makes the page call `projector_play`, which runs a script in the page; WebKit counts that as a user action, and the page's `hsp-play` handler starts the visible copy and unlocks the other for the crossfade. The projector's WKWebView also has occlusion detection off, so a projector behind the console still counts as visible.
+- Video slides (`lib/videoSync.ts`): the projector plays picture and sound from one player, started through `play_media` when the page itself may not. The console's preview follows it, muted. The console plays the sound itself only when the projector window is closed, does not answer within 3 seconds, or was refused; the projector then follows the console, and takes the sound back when it is reopened.
+- Light mode (`lib/light.ts`, `machine.rs`): on by itself with 4 processor threads or fewer, or 8 GB of memory or less (not on Apple silicon). The console preview shows videos and motion backgrounds as still pictures, and YouTube downloads stop at 720p.
+- Motion backgrounds under macOS Low Power Mode: WebKit refuses to start any video, even muted, without a user action, and the background sat on its first frame. A refused `play()` makes the page call `play_media`, which runs a script in the page; WebKit counts that as a user action, and the page's `hsp-play` handler starts the visible copy and unlocks the other for the crossfade. The projector's WKWebView also has occlusion detection off, so a projector behind the console still counts as visible.
 
 ## Tauri commands
 
@@ -192,6 +194,9 @@ Called from the console with `invoke(...)`. Registered in `desktop/src-tauri/src
 | `model-ready` | Rust | console | model name |
 | `slide` | Rust | all windows (the output draws it) | `{kind, title, body, sub}` |
 | `output-theme` | console | output | the output theme object |
+| `video-ready`, `video-refused` | output | console | `{src}`, `{src, error}` |
+| `video-role`, `video-control`, `video-hello` | console | output | who plays the sound and from where; play, pause or restart; say `video-ready` again |
+| `video-sync` | whichever has the sound | all windows | `{src, t, playing, by}`, 4 times a second |
 
 ## Where state lives
 

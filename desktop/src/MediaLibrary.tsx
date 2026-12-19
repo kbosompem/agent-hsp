@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { useLight } from "@/lib/light";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { BookOpen, Download, Eye, Film, Loader2, Music, Pencil, Play, Plus, Search, Trash2, Upload, Clapperboard } from "lucide-react";
 import { toast } from "sonner";
@@ -54,6 +55,7 @@ export default function MediaLibrary({ media, setMedia, folders, onPlayAudio, on
   const [searching, setSearching] = useState(false);
   const [target, setTarget] = useState<Record<string, string>>({});
   const [ffmpeg, setFfmpeg] = useState(true);
+  const { light } = useLight();
 
   useEffect(() => {
     invoke<{ ffmpeg: boolean }>("media_tools").then((t) => setFfmpeg(t.ffmpeg)).catch(() => {});
@@ -99,7 +101,7 @@ export default function MediaLibrary({ media, setMedia, folders, onPlayAudio, on
   function download(r: YtResult) {
     const dest = target[r.id] || (folder !== "all" ? folder : "general-video");
     setProgress((p) => ({ ...p, [r.id]: 0 }));
-    void invoke("youtube_download", { videoId: r.id, folder: dest, title: r.title, channel: r.channel }).catch((e) => {
+    void invoke("youtube_download", { videoId: r.id, folder: dest, title: r.title, channel: r.channel, light }).catch((e) => {
       toast.error(String(e));
       setProgress((p) => {
         const n = { ...p };
@@ -262,7 +264,7 @@ export default function MediaLibrary({ media, setMedia, folders, onPlayAudio, on
           <p className="text-xs text-muted-foreground">
             Download only what your church has the right to use: your own uploads, Creative Commons videos, or music
             covered by your licences (for example CCLI streaming or video licences). YouTube's terms limit downloading.
-            {!ffmpeg && " Without ffmpeg installed, videos download at standard quality."}
+            {!ffmpeg ? " Without ffmpeg installed, videos download at standard quality." : light ? " Light mode is on, so videos download at 720p." : ""}
           </p>
         </div>
         <ScrollArea className="min-h-0 flex-1">

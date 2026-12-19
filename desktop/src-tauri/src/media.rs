@@ -393,11 +393,13 @@ fn kill_pid(pid: u32) {
 }
 
 /// Download a YouTube video into a folder: video folders get MP4 up to
-/// 1080p (720p-ish single file without ffmpeg), audio folders get M4A.
+/// 1080p, or 720p with `light` (720p-ish single file without ffmpeg), audio
+/// folders get M4A.
 /// Reports "media-progress" {id, percent, status} and "media-done" {id, ok, error}.
 #[tauri::command]
-pub fn youtube_download(app: AppHandle, video_id: String, folder: String, title: String, channel: String) -> Result<(), String> {
+pub fn youtube_download(app: AppHandle, video_id: String, folder: String, title: String, channel: String, light: Option<bool>) -> Result<(), String> {
     folder_ok(&folder)?;
+    let max = if light.unwrap_or(false) { 720 } else { 1080 };
     if video_id.len() != 11 || !video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err("not a YouTube video id".into());
     }
@@ -426,7 +428,8 @@ pub fn youtube_download(app: AppHandle, video_id: String, folder: String, title:
                 cmd.args(["-f", "ba[ext=m4a]/ba"]);
             } else if let Some(ff) = &ff {
                 // H.264 first: every computer plays it; AV1 and VP9 only as a fallback.
-                cmd.args(["-f", "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[ext=mp4]/b"])
+                let want = format!("bv*[height<={max}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<={max}][ext=mp4]+ba[ext=m4a]/b[height<={max}][ext=mp4]/b[ext=mp4]/b");
+                cmd.args(["-f", &want])
                     .args(["--merge-output-format", "mp4", "--ffmpeg-location"])
                     .arg(ff);
             } else {

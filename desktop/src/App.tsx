@@ -19,6 +19,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Toaster } from "@/components/ui/sonner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { setLightPref, useLight, type LightPref } from "./lib/light";
+import { useVideoSound } from "./lib/videoSync";
 import { cn } from "@/lib/utils";
 import {
   Mode, PRESETS, UiTheme, applyMode, applyTheme, customThemes, loadTheme, removeCustomTheme, saveCustomTheme, savedMode, savedTheme, uniqueName,
@@ -418,11 +420,6 @@ export default function App() {
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [mediaFolders, setMediaFolders] = useState<MediaFolder[]>([]);
   const audioRef = useRef<AudioControl>(null);
-  // The sound of a video on the projector. The projector and previews play it
-  // muted and follow this copy's clock ("video-sync"), because macOS only
-  // lets a window play sound after someone clicks in it, and nobody clicks
-  // the projector.
-  const videoSound = useRef<HTMLVideoElement>(null);
   // YouTube downloads in progress: video id -> percent.
   const [ytProgress, setYtProgress] = useState<Record<string, number>>({});
   const mediaRef = useRef<MediaItem[]>([]);
@@ -545,6 +542,9 @@ export default function App() {
   const [stillPrompt, setStillPrompt] = useState<number | null>(null);
   // The projector window exists (it starts open; closing it is reported).
   const [projectorOpen, setProjectorOpen] = useState(true);
+  // A video's sound plays in the projector window, or here without one.
+  const video = useVideoSound(slide?.kind === "video" ? slide.body : null, projectorOpen, setMicStatus);
+  const light = useLight();
   const stillRef = useRef<number | null>(null);
   stillRef.current = stillPrompt;
   const askedAtRef = useRef(0);
@@ -1475,47 +1475,16 @@ export default function App() {
   }, []);
 
   /** Put a library video on the projector (with sound there). */
-  /** Start the console's copy of a video's sound. Call it straight from a click or key press. */
-  function startVideoSound(src: string) {
-    const v = videoSound.current;
-    if (!v) return;
-    if (v.getAttribute("src") !== src) {
-      v.src = src;
-      v.currentTime = 0;
-    }
-    void v.play().catch((e) => setMicStatus("Could not play the video's sound: " + String(e?.name || e)));
-  }
-
   async function showVideo(m: MediaItem) {
     beforeCover.current = null;
     seqRef.current = null;
     const src = convertFileSrc(m.path);
-    startVideoSound(src);
+    video.start(src);
     const s = await invoke<Slide>("show_slide", { kind: "video", title: m.title, body: src, sub: "" });
     setSlide(s);
     slideRef.current = s;
     setMicStatus("Video: " + m.title);
   }
-
-  // Keep the video's sound with what is on screen, and tell every copy where it is.
-  useEffect(() => {
-    const v = videoSound.current;
-    if (!v) return;
-    if (slide?.kind !== "video") {
-      if (v.getAttribute("src")) {
-        v.pause();
-        v.removeAttribute("src");
-        v.load();
-      }
-      return;
-    }
-    if (v.getAttribute("src") !== slide.body) startVideoSound(slide.body);
-    const t = window.setInterval(() => {
-      void emit("video-sync", { src: slide.body, t: v.currentTime, playing: !v.paused && !v.ended });
-    }, 250);
-    return () => window.clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slide]);
 
   /** Add songs from ShemenMusic or the songbook, skipping any already added from the same place. */
   function addSongs(songs: Song[]) {
@@ -1571,7 +1540,7 @@ export default function App() {
   }, [library]);
 
   async function showItemSlide(it: ItemSlide) {
-    if (it.kind === "video") startVideoSound(it.body);
+    if (it.kind === "video") video.start(it.body);
     beforeCover.current = null;
     seqRef.current = null;
     let s: Slide;
@@ -2498,7 +2467,7 @@ export default function App() {
   }
 
   const now = Date.now();
-  const preview = <SlideView slide={slide} theme={liveTheme} idle="Nothing on screen" />;
+  const preview = <SlideView slide={slide} theme={liveTheme} idle="Nothing on screen" light={light.light} />;
   const hs = sttHealth(listening, healthRef.current, now, inputLost);
   const textPct = Math.round((outTheme.textScale ?? 1) * 100);
 
@@ -2541,15 +2510,7 @@ export default function App() {
               variant="ghost"
               className="size-7 text-white hover:bg-white/15 hover:text-white"
               title={a === "play" ? "Play" : a === "pause" ? "Pause" : "Restart"}
-              onClick={() => {
-                const v = videoSound.current;
-                if (!v) return;
-                if (a === "pause") v.pause();
-                else {
-                  if (a === "restart") v.currentTime = 0;
-                  void v.play().catch(() => {});
-                }
-              }}
+              onClick={() => video.control(a)}
             >
               {a === "play" ? <Play /> : a === "pause" ? <Pause /> : <RotateCw />}
             </Button>
@@ -2964,6 +2925,21 @@ export default function App() {
                   </Section>
                   </div>
                   <div className="rounded-lg border bg-card p-4">
+                  <Section label="Light mode, for slower computers">
+                    <ToggleGroup type="single" variant="outline" value={light.pref} onValueChange={(v) => v && setLightPref(v as LightPref)}>
+                      <ToggleGroupItem value="auto" className="px-3">Auto</ToggleGroupItem>
+                      <ToggleGroupItem value="on" className="px-3">On</ToggleGroupItem>
+                      <ToggleGroupItem value="off" className="px-3">Off</ToggleGroupItem>
+                    </ToggleGroup>
+                    <p className="text-xs text-muted-foreground">
+                      {light.light ? "On now. " : "Off now. "}
+                      {light.machine && "This computer has " + light.machine.threads + " processor threads and " + Math.round(light.machine.memory_gb) + " GB of memory. "}
+                      Light mode shows videos and motion backgrounds as still pictures on this screen and downloads YouTube videos at 720p. The projector still plays them.
+                      {light.light && !/^(deepgram|nemotron-560|tiny\.en)$/.test(model) && " If verses come up late, choose a lighter speech model above."}
+                    </p>
+                  </Section>
+                  </div>
+                  <div className="rounded-lg border bg-card p-4">
                   <Section label="Audio input">
                     <Select value={micId || "__default"} onValueChange={(v) => setMicId(v === "__default" ? "" : v)}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
@@ -3359,7 +3335,7 @@ export default function App() {
           )}
         </main>
         <AudioPlayer ref={audioRef} onStatus={setMicStatus} />
-        <video ref={videoSound} className="hidden" playsInline preload="auto" />
+        <video ref={video.el} className="hidden" playsInline preload="auto" />
 
         <Dialog open={!!editTr} onOpenChange={(o) => !o && setEditTr(null)}>
           <DialogContent className="sm:max-w-lg">

@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- Light mode for slower computers (Settings): Auto, On or Off. The console shows videos and motion backgrounds as still pictures, and YouTube videos download at 720p. The projector still plays them. Auto turns it on with 4 processor threads or fewer, or 8 GB of memory or less.
+
+### Fixed
+
+- A video's picture and sound on the projector could be out of step. They were two copies, one in each window, and a picture that fell behind jumped up to four times a second to catch up, which slowed a slow computer further. The projector now plays both from one player. If the projector window is closed or may not play sound, the console plays it as before.
+
 ## [0.4.0] - 2026-12-16
 
 ### Added

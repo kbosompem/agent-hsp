@@ -8,6 +8,7 @@ pub mod llm;
 pub mod projector;
 pub mod bundle;
 pub mod backgrounds;
+pub mod machine;
 pub mod media;
 pub mod ndi;
 pub mod remote;
@@ -480,7 +481,8 @@ pub fn run() {
             projector::identify_displays,
             projector::identify_close,
             projector::projector_toggle_fill,
-            projector::projector_play,
+            projector::play_media,
+            machine::machine,
             llm::set_llm_settings,
             llm::llm_complete,
             llm::save_session_file,
