@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-19
+
 ### Fixed
 
 - Windows: empty black windows titled with a path in the Roaming folder no longer open during YouTube searches, previews and downloads. They belonged to the YouTube downloader, and closing one stopped the download.
@@ -219,7 +221,8 @@ First version, released as "AMC Preso".
 - Light and dark console themes.
 - GitHub Actions workflow that builds macOS and Windows installers on every push to `main`.
 
-[Unreleased]: https://github.com/kbosompem/agent-hsp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/kbosompem/agent-hsp/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/kbosompem/agent-hsp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/kbosompem/agent-hsp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kbosompem/agent-hsp/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/kbosompem/agent-hsp/compare/v0.3.1...v0.3.2
