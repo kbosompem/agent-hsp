@@ -64,7 +64,7 @@ export default function Setup({ open, onClose, nemotron, whisperModel, onAddSong
       detail: (nemotron ? "A slower backup to Nemotron. " : "Hears Bible references, offline. ") + (whisperModel === "small.en" ? "465 MB." : "140 MB."),
       on: !nemotron,
     },
-    { id: "ytdlp", label: "YouTube downloader (yt-dlp)", detail: "Search and download YouTube videos on the Media page. 15 to 35 MB.", on: true },
+    { id: "ytdlp", label: "YouTube downloader (yt-dlp)", detail: "Search and download YouTube videos on the Media page. " + (/Windows/i.test(navigator.userAgent) ? "About 110 MB, with ffmpeg to join picture and sound." : "15 to 35 MB."), on: true },
     { id: "shemen", label: "ShemenMusic songs and lyrics", detail: "The church's song repository: about 400 songs into the song library.", on: true },
     { id: "shemenTracks", label: "ShemenMusic backing tracks", detail: "Every backing track, about 450 files and several GB. Downloads one at a time in the background.", on: false },
   ];

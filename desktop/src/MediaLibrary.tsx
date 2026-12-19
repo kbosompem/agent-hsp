@@ -264,7 +264,7 @@ export default function MediaLibrary({ media, setMedia, folders, onPlayAudio, on
           <p className="text-xs text-muted-foreground">
             Download only what your church has the right to use: your own uploads, Creative Commons videos, or music
             covered by your licences (for example CCLI streaming or video licences). YouTube's terms limit downloading.
-            {!ffmpeg ? " Without ffmpeg installed, videos download at standard quality." : light ? " Light mode is on, so videos download at 720p." : ""}
+            {!ffmpeg ? (/Windows/i.test(navigator.userAgent) ? " The first video also gets ffmpeg (88 MB, once), which joins picture and sound." : " Most videos need ffmpeg installed, to join picture and sound.") : light ? " Light mode is on, so videos download at 720p." : ""}
           </p>
         </div>
         <ScrollArea className="min-h-0 flex-1">

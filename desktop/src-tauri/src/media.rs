@@ -8,8 +8,9 @@
 //
 // yt-dlp is not bundled: YouTube changes often and a frozen copy stops
 // working within weeks, so the app fetches the current release and runs
-// `yt-dlp -U` now and then. ffmpeg (needed to join HD video and sound) is
-// used when installed; without it, videos download as a single file.
+// `yt-dlp -U` now and then. YouTube sends picture and sound as separate files
+// and ffmpeg joins them. An installed ffmpeg is used; on Windows, where hardly
+// anyone has one, the app fetches it once into <app data>/tools/ffmpeg/.
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
@@ -197,6 +198,20 @@ fn tools_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(d)
 }
 
+/// Run a helper program. On Windows a console program started by a windowed app
+/// gets an empty console window of its own, titled with the program's path;
+/// closing it kills the helper.
+pub(crate) fn command(exe: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(exe);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c
+}
+
 fn ytdlp_asset() -> &'static str {
     if cfg!(target_os = "windows") {
         "yt-dlp.exe"
@@ -214,7 +229,7 @@ fn ytdlp(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = tools_dir(app)?;
     let exe = dir.join(if cfg!(target_os = "windows") { "yt-dlp.exe" } else { "yt-dlp" });
     // A copy that does not run (an interrupted download) is replaced.
-    if exe.exists() && !Command::new(&exe).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map_or(false, |s| s.success()) {
+    if exe.exists() && !command(&exe).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map_or(false, |s| s.success()) {
         let _ = std::fs::remove_file(&exe);
     }
     if !exe.exists() {
@@ -241,7 +256,7 @@ fn ytdlp(app: &AppHandle) -> Result<PathBuf, String> {
             let _ = std::fs::write(dir.join("yt-dlp.checked"), now().to_string());
             let exe2 = exe.clone();
             std::thread::spawn(move || {
-                let _ = Command::new(&exe2).arg("-U").stdout(Stdio::null()).stderr(Stdio::null()).status();
+                let _ = command(&exe2).arg("-U").stdout(Stdio::null()).stderr(Stdio::null()).status();
             });
         }
     }
@@ -254,6 +269,7 @@ pub(crate) fn ffmpeg(app: &AppHandle) -> Option<PathBuf> {
     let name = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
     let mut dirs: Vec<PathBuf> = vec![];
     if let Ok(t) = tools_dir(app) {
+        dirs.push(t.join("ffmpeg"));
         dirs.push(t);
     }
     for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
@@ -263,6 +279,64 @@ pub(crate) fn ffmpeg(app: &AppHandle) -> Option<PathBuf> {
         dirs.extend(std::env::split_paths(&p));
     }
     dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+/// ffmpeg, fetched first on Windows if this computer has none: yt-dlp's own
+/// build, 88 MB, once.
+fn ffmpeg_or_fetch(app: &AppHandle) -> Option<PathBuf> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(f) = ffmpeg(app) {
+        return Some(f);
+    }
+    if !cfg!(target_os = "windows") {
+        return None;
+    }
+    let _ = app.emit("media-progress", serde_json::json!({ "id": "", "status": "Getting ffmpeg, which joins a video's picture and sound (88 MB, once)…" }));
+    if let Err(e) = fetch_ffmpeg(&tools_dir(app).ok()?) {
+        crate::log::error(&format!("ffmpeg install failed: {}", e));
+    }
+    ffmpeg(app)
+}
+
+fn fetch_ffmpeg(tools: &Path) -> Result<(), String> {
+    let zip = tools.join("ffmpeg.zip.part");
+    let resp = ureq::get("https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip")
+        .call()
+        .map_err(|e| e.to_string())?;
+    let mut f = std::fs::File::create(&zip).map_err(|e| e.to_string())?;
+    let r = std::io::copy(&mut resp.into_reader(), &mut f).map_err(|e| e.to_string()).and_then(|_| {
+        drop(f);
+        unpack_ffmpeg(&zip, tools)
+    });
+    let _ = std::fs::remove_file(&zip);
+    r
+}
+
+/// Take the programs and libraries out of the zip's bin folder into
+/// tools/ffmpeg, which appears only when it is complete.
+fn unpack_ffmpeg(zip: &Path, tools: &Path) -> Result<(), String> {
+    let part = tools.join("ffmpeg.part");
+    let _ = std::fs::remove_dir_all(&part);
+    std::fs::create_dir_all(&part).map_err(|e| e.to_string())?;
+    let f = std::fs::File::open(zip).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipArchive::new(BufReader::new(f)).map_err(|e| e.to_string())?;
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+        let path = e.name().to_string();
+        let Some((dir, name)) = path.rsplit_once('/') else { continue };
+        if !dir.ends_with("/bin") || !(name.ends_with(".dll") || name == "ffmpeg.exe" || name == "ffprobe.exe") || name.contains(['\\', ':']) {
+            continue;
+        }
+        let mut out = std::fs::File::create(part.join(name)).map_err(|e| e.to_string())?;
+        std::io::copy(&mut e, &mut out).map_err(|e| e.to_string())?;
+    }
+    if !part.join("ffmpeg.exe").is_file() {
+        return Err("the download had no ffmpeg.exe".into());
+    }
+    let dest = tools.join("ffmpeg");
+    let _ = std::fs::remove_dir_all(&dest);
+    std::fs::rename(&part, &dest).map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
@@ -283,7 +357,7 @@ pub async fn youtube_search(app: AppHandle, query: String) -> Result<Vec<YtResul
     }
     tauri::async_runtime::spawn_blocking(move || {
         let exe = ytdlp(&app)?;
-        let out = Command::new(exe)
+        let out = command(exe)
             .args(["--flat-playlist", "-J", "--no-warnings", "--ignore-config"])
             .arg(format!("ytsearch24:{}", q))
             .output()
@@ -338,7 +412,7 @@ pub async fn youtube_preview_url(app: AppHandle, video_id: String) -> Result<YtP
     }
     tauri::async_runtime::spawn_blocking(move || {
         let exe = ytdlp(&app)?;
-        let child = Command::new(exe)
+        let child = command(exe)
             .args(["-J", "--no-warnings", "--ignore-config", "--no-playlist", "--socket-timeout", "15", "-f"])
             .arg("bv*[height<=720][vcodec^=avc1][protocol=https]+ba[ext=m4a][protocol=https]/bv*[height<=720][protocol=https]+ba[protocol=https]")
             .arg(format!("https://www.youtube.com/watch?v={}", video_id))
@@ -389,7 +463,7 @@ fn kill_pid(pid: u32) {
     #[cfg(unix)]
     let _ = Command::new("kill").arg(pid.to_string()).status();
     #[cfg(windows)]
-    let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/F"]).status();
+    let _ = command("taskkill").args(["/PID", &pid.to_string(), "/F"]).status();
 }
 
 /// Download a YouTube video into a folder: video folders get MP4 up to
@@ -417,8 +491,9 @@ pub fn youtube_download(app: AppHandle, video_id: String, folder: String, title:
             let dir = d.join(&folder);
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let id = new_id();
-            let ff = ffmpeg(&app);
-            let mut cmd = Command::new(exe);
+            // Only a video has picture and sound to join.
+            let ff = if kind == "audio" { ffmpeg(&app) } else { ffmpeg_or_fetch(&app) };
+            let mut cmd = command(exe);
             cmd.args(["--no-playlist", "--no-warnings", "--ignore-config", "--newline", "--no-mtime", "--match-filter", "!is_live"])
                 .args(["--progress-template", "download:%(progress._percent_str)s"])
                 .args(["-o", &format!("{}.%(ext)s", id)])
@@ -449,6 +524,9 @@ pub fn youtube_download(app: AppHandle, video_id: String, folder: String, title:
             }
             let status = child.wait().map_err(|e| e.to_string())?;
             if !status.success() {
+                if kind != "audio" && ff.is_none() && err.contains("Requested format is not available") {
+                    return Err("YouTube sends this video's picture and sound separately, and joining them needs ffmpeg. Install ffmpeg, then try again.".into());
+                }
                 return Err(err.lines().filter(|l| l.contains("ERROR")).last().unwrap_or("download failed").to_string());
             }
             let file = std::fs::read_dir(&dir)
@@ -483,11 +561,14 @@ pub fn youtube_download(app: AppHandle, video_id: String, folder: String, title:
     Ok(())
 }
 
-/// Whether HD video downloads are possible (ffmpeg found).
-/// Get yt-dlp now (first-run setup) instead of on the first YouTube search.
+/// Get yt-dlp (and ffmpeg on Windows) now (first-run setup) instead of on the first YouTube search.
 #[tauri::command]
 pub async fn install_ytdlp(app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || ytdlp(&app).map(|_| ()))
+    tauri::async_runtime::spawn_blocking(move || {
+        ytdlp(&app)?;
+        ffmpeg_or_fetch(&app);
+        Ok::<(), String>(())
+    })
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| {
@@ -496,7 +577,38 @@ pub async fn install_ytdlp(app: AppHandle) -> Result<(), String> {
         })
 }
 
+/// Whether HD video downloads are possible (ffmpeg found).
 #[tauri::command]
 pub fn media_tools(app: AppHandle) -> serde_json::Value {
     serde_json::json!({ "ffmpeg": ffmpeg(&app).is_some() })
+}
+
+#[cfg(test)]
+mod ffmpeg_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn unpacks_only_what_ffmpeg_needs() {
+        let d = std::env::temp_dir().join(format!("hsp-ffmpeg-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let zip = d.join("f.zip");
+        let write = |names: &[&str]| {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap());
+            for n in names {
+                z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(b"x").unwrap();
+            }
+            z.finish().unwrap();
+        };
+        write(&["b/bin/ffmpeg.exe", "b/bin/avcodec-62.dll", "b/bin/ffplay.exe", "b/doc/readme.txt", "b/bin/../evil.dll"]);
+        unpack_ffmpeg(&zip, &d).unwrap();
+        let mut got: Vec<_> = std::fs::read_dir(d.join("ffmpeg")).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        got.sort();
+        assert_eq!(got, ["avcodec-62.dll", "ffmpeg.exe"]);
+        write(&["b/doc/readme.txt"]);
+        assert!(unpack_ffmpeg(&zip, &d).is_err());
+        assert!(d.join("ffmpeg/ffmpeg.exe").is_file()); // a bad download leaves the good copy
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

@@ -318,7 +318,7 @@ fn open_url(url: String) {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmd")
+        let _ = media::command("cmd")
             .args(["/C", "start", "", &url])
             .spawn();
     }

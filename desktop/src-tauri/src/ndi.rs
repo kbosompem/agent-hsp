@@ -90,13 +90,8 @@ impl Drop for VideoFeed {
 const SCALE: &str = "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080";
 
 fn ffmpeg_cmd(ff: &PathBuf) -> Command {
-    let mut c = Command::new(ff);
+    let mut c = crate::media::command(ff);
     c.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
     c
 }
 
