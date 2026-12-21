@@ -17,8 +17,10 @@ Rules:
 - If unsure, answer null.
 Reply with JSON only: {"verse": "Book chapter:verse"} or {"verse": null}.`;
 
-/** New words to gather before asking, and words of context sent before them. */
-export const QUOTE_MIN_NEW = 15;
+/** New words to gather before asking, and words of context sent before them.
+ *  10 (from 15, 2026-11-08): the church felt quote latency; a smaller batch
+ *  asks sooner and the word gate still checks the answer. */
+export const QUOTE_MIN_NEW = 10;
 const CONTEXT_WORDS = 60;
 const NEWEST_WORDS = 60;
 

@@ -58,6 +58,7 @@ import Service, { ServiceNav } from "./Service";
 import { FIT_CHARS, PerSlide, Second, combine, groupVerses, isVerseSlide, pairSlide, parsePerSlide, parseSecond, slideHas } from "./lib/verses";
 import { AgendaItem, ItemBackground, ItemSlide, Library, Song, emptyLibrary, parseLibrary } from "./lib/library";
 import { QUOTE_MIN_NEW, QUOTE_SYSTEM, parseQuote, quoteMessage } from "./lib/quotecheck";
+import { RESCUE_SYSTEM, parseRescue, rescueMessage } from "./lib/rescue";
 import { calledOut, contentWords, dictionaryQuery, findLoaded, hasBookName, hasReferenceWords, hspCommand, isClearCommand, namesReference, nextCommand, normalizeSpeech, opensWithNext, spokenNumber, readPast, readingOverlap, startsNext, translationRequest } from "./lib/voice";
 import { LIST_STALE_MS, Named, addToList, continuesList, isCorrection, nextInList, nextReadingCommand } from "./lib/readings";
 
@@ -93,6 +94,8 @@ type TrLine = { text: string; labels: string[]; seg?: number };
 
 /** A sentence the preacher quoted from an imported book (preso-core books.rs). */
 type BookQuote = { book: string; chapter: string; text: string; passage: number; run: number; weight: number };
+/** A recitation match: the verse, and how fully it was said (recite.rs share). */
+type ReciteHit = { hit: VerseHit; share: number };
 type BookCard = BookQuote & { id: number; at: number };
 type BookInfo = { id: string; title: string; chapters: number };
 
@@ -143,6 +146,13 @@ const STRETCH_WORDS = 30;
 const DICT_RECALL_MS = 60000;
 // The same word is not defined again on screen within this window.
 const DICT_REPEAT_MS = 90000;
+// A named range he never finishes reading (Hebrews 11:1-5, 2026-11-08: he
+// taught about Enoch and moved to debt, and verses 4-5 never showed): once he
+// has said this many words over this much time, none of them in the slide on
+// screen or the one after it, the sequence steps to the slide he never
+// reached, so the room sees the rest of what he named.
+const SEQ_DRIFT_MS = 45000;
+const SEQ_DRIFT_WORDS = 25;
 // A quote match is not repeated within this window.
 const QUOTE_REPEAT_MS = 180000;
 
@@ -159,8 +169,14 @@ const STILL_WAIT_MS = 5 * 60 * 1000;
 // A verse taken down with "HSP" stays off the screen this long.
 const BLOCK_MS = 60000;
 const FIRE_DELAY = 600;
+// A recitation said this fully (recite.rs share of the verse's weighted word
+// pairs) goes up at once, like a spoken reference; a partial one keeps the
+// operator's window. 2026-11-08: the church felt quote latency.
+const QUOTE_INSTANT_SHARE = 0.75;
 // An AI quote answer this late is about words long gone: drop it.
 const AI_QUOTE_STALE_MS = 10000;
+// A garbled-reference rescue asks the AI at most this often.
+const RESCUE_COOLDOWN_MS = 20000;
 // A book quote is looked for in this many of the last words heard.
 const BOOK_WORDS = 60;
 // Book quote cards wait for the operator (they never go up by themselves),
@@ -519,6 +535,11 @@ export default function App() {
   // When each book passage was last offered: the same passage heard over
   // several lines is one quote.
   const bookSeenRef = useRef<Record<number, number>>({});
+  // Last time a book cue found nothing was logged (throttled).
+  const cueMissAtRef = useRef<number | null>(null);
+  // The garbled-reference rescue: one ask at a time, cooled down between.
+  const rescueBusy = useRef(false);
+  const rescueAt = useRef(0);
   const bookBusy = useRef(false);
   const [books, setBooks] = useState<BookInfo[]>([]);
   const [booksBusy, setBooksBusy] = useState(false);
@@ -554,6 +575,8 @@ export default function App() {
   // Streaming partials: live text of the segment still being spoken, the
   // labels the previous partial saw, labels already fired from partials, and
   // labels swapped out as mishearings (its partials may not bring them back).
+  // Debounce for the partial recitation check: run it every few new words.
+  const partialReciteRef = useRef({ seg: -1, words: 0 });
   const partialRef = useRef<{ seg: number; text: string; labels: Set<string>; fired: string[]; out: Set<string> }>({
     seg: -1,
     text: "",
@@ -563,6 +586,8 @@ export default function App() {
   });
   const dirtyRef = useRef(false);
   const seqRef = useRef<{ slides: VerseHit[]; idx: number } | null>(null);
+  // Unrelated words heard since a range sequence last touched its passage.
+  const seqDriftRef = useRef<{ at: number; words: number } | null>(null);
   // Words heard since the current slide of a range went up, for following the
   // reading. Words of the live segment already counted at that moment are skipped.
   const followRef = useRef<{ words: string[]; skipSeg: number; skipCount: number }>({
@@ -645,6 +670,7 @@ export default function App() {
       const groups = groupVerses(slides, perSlideRef.current, fitChars(secondRef.current)) as VerseHit[];
       if (groups.length > 1) {
         seqRef.current = { slides: groups, idx: 0 };
+        seqDriftRef.current = null;
         await showSeqSlide(0);
         return;
       }
@@ -711,6 +737,33 @@ export default function App() {
       skipSeg: partialRef.current.seg,
       skipCount: contentWords(partialRef.current.text).length,
     };
+  }
+
+  /** A named range stalls when he teaches past it instead of reading it:
+   *  after enough unrelated words (none in this slide or the next), step to
+   *  the slide he never reached. Never under Hold: the operator holds the
+   *  screen, and this must not take it from him. */
+  function seqDrift(text: string) {
+    const seqr = seqRef.current;
+    if (!seqr || holdRef.current || seqr.idx >= seqr.slides.length - 1) {
+      seqDriftRef.current = null;
+      return;
+    }
+    const now = Date.now();
+    const cur = seqr.slides[seqr.idx].text;
+    const next = seqr.slides[seqr.idx + 1].text;
+    if (readingOverlap(text, cur) >= 0.3 || readingOverlap(text, next) >= 0.3) {
+      seqDriftRef.current = null; // Still in the passage: teaching, not gone.
+      return;
+    }
+    const d = seqDriftRef.current ?? { at: now, words: 0 };
+    d.words += contentWords(text).length;
+    seqDriftRef.current = d;
+    if (now - d.at >= SEQ_DRIFT_MS && d.words >= SEQ_DRIFT_WORDS) {
+      seqDriftRef.current = null;
+      logEvent("info", "range stepped on to " + seqr.slides[seqr.idx + 1].label + " (preacher moved off " + seqr.slides[seqr.idx].label + ")");
+      void showSeqSlide(seqr.idx + 1);
+    }
   }
 
   /** Translations a preacher reads from: what is on screen, the KJV, and the NLT or NASB when imported. */
@@ -1765,30 +1818,43 @@ export default function App() {
 
   // A verse recited word for word (preso-core recite.rs): the last few
   // lines together, since a verse often spans two of them. What it does not
-  // find goes to the AI quote check (aiQuoteLine).
-  async function quoteCheck(text: string) {
+  // find goes to the AI quote check (aiQuoteLine). Partials run the same
+  // word match on their growing tail (debounced in onPartial), so a
+  // recitation shows while it is being said, not after the sentence ends;
+  // only a final asks the AI, and only a final checks the books.
+  async function quoteCheckText(text: string, partial: boolean) {
     const at = Date.now();
     const recent = recentRef.current.filter((l) => at - l.at <= RECITE_WINDOW_MS);
-    recent.push({ at, text });
-    recentRef.current = recent;
-    if (readingInProgress(text)) return aiQuoteLine(text, true);
-    const words = recent.map((l) => l.text).join(" ").split(/\s+/).filter(Boolean);
-    if (quoteBusy.current || words.length < 6) return aiQuoteLine(text, false);
+    if (!partial) recentRef.current = [...recent, { at, text }];
+    const words = [...recent, { at, text }].map((l) => l.text).join(" ").split(/\s+/).filter(Boolean);
+    if (readingInProgress(text)) {
+      if (!partial) aiQuoteLine(text, true);
+      return;
+    }
+    if (quoteBusy.current || words.length < 6) {
+      if (!partial) aiQuoteLine(text, false);
+      return;
+    }
     quoteBusy.current = true;
     let found = false;
     try {
-      const hit = await invoke<VerseHit | null>("recite", {
+      const r = await invoke<ReciteHit | null>("recite", {
         text: words.slice(-RECITE_WORDS).join(" "),
         translation: trIdRef.current,
       });
-      if (hit) found = offerQuote(hit, text);
+      if (r) found = offerQuote(r.hit, text, r.share >= QUOTE_INSTANT_SHARE);
     } catch (e) {
       console.error(e);
     } finally {
       quoteBusy.current = false;
-      aiQuoteLine(text, found);
     }
+    if (partial) return;
+    aiQuoteLine(text, found);
     if (!found) void bookCheck(words.slice(-BOOK_WORDS).join(" "));
+  }
+
+  function quoteCheck(text: string) {
+    void quoteCheckText(text, false);
   }
 
   // A sentence quoted from one of the preacher's books ("Daddy says...").
@@ -1798,7 +1864,16 @@ export default function App() {
     bookBusy.current = true;
     try {
       const q = await invoke<BookQuote | null>("book_quote", { text });
-      if (!q) return;
+      if (!q) {
+        // A cue ("Bishop said...") that found nothing: say so in the log, so a
+        // miss is tellable from a quote that is not in any imported book.
+        const now = Date.now();
+        if (now - (cueMissAtRef.current ?? 0) > 30000 && (await invoke<boolean>("book_cued", { text }).catch(() => false))) {
+          cueMissAtRef.current = now;
+          logEvent("info", "book cue, no passage matched: “" + trimWords(text, 10) + "”");
+        }
+        return;
+      }
       const now = Date.now();
       // Still quoting the same passage: the card shows the longer stretch.
       const same = bookCardsRef.current.find((c) => c.passage === q.passage);
@@ -1862,8 +1937,9 @@ export default function App() {
 
   const trimContext = (t: string) => t.split(/\s+/).filter(Boolean).slice(-200).join(" ");
 
-  /** Queue a quoted verse unless it was shown lately, is being read, or is already waiting. */
-  function offerQuote(hit: VerseHit, text: string): boolean {
+  /** Queue a quoted verse unless it was shown lately, is being read, or is already waiting.
+   *  A full recitation (strong) goes up at once; the rest wait out FIRE_DELAY. */
+  function offerQuote(hit: VerseHit, text: string, strong = false): boolean {
     const now = Date.now();
     const label = hit.label;
     if (
@@ -1880,7 +1956,7 @@ export default function App() {
       hit: hit,
       trigger: trimWords(text, 10),
       kind: "quote",
-      fireAt: now + FIRE_DELAY,
+      fireAt: now + (strong ? 0 : FIRE_DELAY),
       status: "pending",
     });
     sync();
@@ -1909,9 +1985,17 @@ export default function App() {
     invoke<string>("llm_complete", { system: QUOTE_SYSTEM, user, maxTokens: 400, json: true })
       .then(async (reply) => {
         const verse = parseQuote(reply);
-        if (!verse || Date.now() - asked > AI_QUOTE_STALE_MS) return;
+        if (!verse) {
+          logEvent("info", "ai quote: no verse in answer to “" + trimWords(newest, 8) + "”");
+          return;
+        }
+        if (Date.now() - asked > AI_QUOTE_STALE_MS) {
+          logEvent("info", "ai quote: " + verse + " came too late for “" + trimWords(newest, 8) + "”");
+          return;
+        }
         const hit = await invoke<VerseHit | null>("quote_verse", { label: verse, spoken: newest, translation: trIdRef.current });
         if (hit) offerQuote(hit, newest);
+        else logEvent("info", "ai quote: " + verse + " not supported by “" + trimWords(newest, 8) + "”");
       })
       // AI off or unreachable: word matching still runs.
       .catch(() => {})
@@ -1932,6 +2016,52 @@ export default function App() {
     // already moved the context) but puts nothing on screen: these were often
     // misheard or never read (issue 1).
     queueHits(found.filter((h) => !h.reference || h.reference.verse != null), line);
+    if (!found.length) void rescueRef(text, line);
+  }
+
+  // A garbled spoken reference ("Germain thirty two seventeen", 2026-11-08)
+  // the rule parser could not read: ask the AI once, keep the answer only
+  // when its chapter and verse numbers were among the numbers heard. One ask
+  // at a time, and no more than one per RESCUE_COOLDOWN_MS, so ordinary
+  // numbered talk cannot spam the model.
+  async function rescueRef(text: string, line: TrLine) {
+    if (rescueBusy.current || Date.now() - rescueAt.current < RESCUE_COOLDOWN_MS) return;
+    if (!llmRef.current?.enabled) return;
+    const words = text.toLowerCase().replace(/[^a-z0-9 ]/g, " ").trim().split(/\s+/).filter(Boolean);
+    const nums = new Set<number>();
+    for (let i = 0; i < words.length; i++) {
+      for (let n = 1; n <= 3; n++) {
+        const v = spokenNumber(words.slice(i, i + n).join(" "));
+        if (v != null) nums.add(v);
+      }
+    }
+    // A garbled reference keeps at least its chapter and verse numbers.
+    if (nums.size < 2) return;
+    rescueBusy.current = true;
+    rescueAt.current = Date.now();
+    try {
+      const prev = transcriptRef.current.length > 1 ? transcriptRef.current[transcriptRef.current.length - 2].text : "";
+      const reply = await invoke<string>("llm_complete", { system: RESCUE_SYSTEM, user: rescueMessage(prev, text), maxTokens: 200, json: true });
+      const r = parseRescue(reply);
+      if (!r) return;
+      if (!nums.has(r.chapter) || !nums.has(r.verse)) {
+        logEvent("info", "rescue not taken, numbers not heard: " + r.book + " " + r.chapter + ":" + r.verse + " for “" + trimWords(text, 8) + "”");
+        return;
+      }
+      const label = r.book + " " + r.chapter + ":" + r.verse + (r.end ? "-" + r.end : "");
+      const hits = await invoke<VerseHit[]>("lookup", { input: label, translation: trIdRef.current });
+      const hit = hits.find((h) => h.reference?.verse != null);
+      if (!hit) {
+        logEvent("info", "rescue not taken, " + label + " is not a verse, for “" + trimWords(text, 8) + "”");
+        return;
+      }
+      logEvent("info", "rescue: " + hit.label + " from “" + trimWords(text, 8) + "”");
+      queueHits([hit], line);
+    } catch {
+      // AI off or unreachable: the rule parser stands alone.
+    } finally {
+      rescueBusy.current = false;
+    }
   }
 
   function queueHits(found: VerseHit[], line: TrLine, replaces?: VerseHit) {
@@ -2103,6 +2233,7 @@ export default function App() {
     sync();
     if (!find) return;
     void dictCheck(cleaned);
+    seqDrift(cleaned);
     void detect(cleaned, line);
     void quoteCheck(cleaned);
   }
@@ -2277,6 +2408,7 @@ export default function App() {
     if (seg !== p.seg) {
       partialRef.current = { seg, text: "", labels: new Set(), fired: [], out: new Set() };
     }
+    if (seg !== partialReciteRef.current.seg) partialReciteRef.current = { seg, words: 0 };
     const cleaned = cleanText(text);
     partialRef.current.text = cleaned;
     // "HSP <instruction>" waits for the final; a bare "HSP" is only a name.
@@ -2303,6 +2435,13 @@ export default function App() {
     diagRef.current = "partial " + ms + " ms · " + trimWords(cleaned, 8);
     sync();
     if (!cleaned || isJunk(cleaned)) return;
+    // A recitation shows while it is being said: run the word matcher on the
+    // growing tail every few new words, not only after the sentence ends.
+    const cw = contentWords(cleaned).length;
+    if (cw >= 6 && cw - partialReciteRef.current.words >= 4) {
+      partialReciteRef.current.words = cw;
+      void quoteCheckText(cleaned, true);
+    }
     const settled = settleTail(cleaned);
     let found: VerseHit[] = [];
     try {

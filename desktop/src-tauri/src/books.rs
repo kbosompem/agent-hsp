@@ -46,6 +46,15 @@ pub async fn book_quote(text: String) -> Option<books::BookQuote> {
     tauri::async_runtime::spawn_blocking(move || books::quoted(&text)).await.ok().flatten()
 }
 
+/// Did `text` say a book is being quoted ("Daddy says...", "the Prophet
+/// said")? The console shows the operator that a quote was attempted and
+/// found nothing, rather than staying silent (2026-11-08: "Bishop mentioned
+/// one thing" drew no card and looked like a miss).
+#[tauri::command]
+pub fn book_cued(text: String) -> bool {
+    books::cued(&text)
+}
+
 /// The chapters closest to the sermon so far, for the AI summary.
 #[tauri::command]
 pub async fn book_chapters(text: String, refs: Vec<String>) -> Vec<books::Outline> {
