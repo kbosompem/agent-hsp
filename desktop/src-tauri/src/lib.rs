@@ -78,14 +78,25 @@ fn verse_at(
     engine().verse_at(translation.as_deref(), book, chapter, verse)
 }
 
-/// The verse the end of `text` recites word for word, if any (recite.rs).
+/// The verse the end of `text` recites word for word, if any (recite.rs),
+/// with its share: how much of the verse's weighted word pairs were spoken.
+/// A high share is a full recitation, and the console shows it at once, the
+/// way a spoken reference shows, instead of holding it for the operator.
 /// Async: the first call may wait for the index, which is built at startup.
+#[derive(serde::Serialize)]
+struct ReciteHit {
+    hit: VerseHit,
+    share: f32,
+}
+
 #[tauri::command]
-async fn recite(text: String, translation: Option<String>) -> Option<VerseHit> {
-    tauri::async_runtime::spawn_blocking(move || preso_core::recite::recited(&text, translation.as_deref()).map(|r| r.hit))
-        .await
-        .ok()
-        .flatten()
+async fn recite(text: String, translation: Option<String>) -> Option<ReciteHit> {
+    tauri::async_runtime::spawn_blocking(move || {
+        preso_core::recite::recited(&text, translation.as_deref()).map(|r| ReciteHit { hit: r.hit, share: r.share })
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// A verse the AI says was quoted ("Proverbs 18:21"), in `translation`,
@@ -432,6 +443,7 @@ pub fn run() {
             books::list_books,
             books::remove_books,
             books::book_quote,
+            books::book_cued,
             books::book_chapters,
             verse_range,
             list_translations,

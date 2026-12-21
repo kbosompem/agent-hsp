@@ -205,8 +205,12 @@ pub(crate) const QUOTE_STOP: &[&str] = &[
 /// least this many of the verse's content words, and this share of them, in
 /// one translation. On 5 sermons (86 marked quotes) this caught 60 against 38
 /// for word-pair matching alone, with under one wrong verse an hour.
+/// 2026-11-08: a quarter was too strict for a first-clause quote. "If any man
+/// lacks wisdom" held 2 of James 1:5's 9 content words in the batches around
+/// it, and the verse never showed. A sixth still demands real words; the AI
+/// cannot invent a verse out of two words it was given.
 const QUOTE_MIN_WORDS: usize = 2;
-const QUOTE_MIN_SHARE: f32 = 0.25;
+const QUOTE_MIN_SHARE: f32 = 0.15;
 
 fn content_words(text: &str) -> std::collections::HashSet<String> {
     let stop: std::collections::HashSet<String> = QUOTE_STOP.iter().map(|w| stem(w)).collect();
@@ -355,6 +359,13 @@ mod tests {
         assert!(quote_supported(18, 119, 105, "What is it? The word is a lamp unto my feet. I pass it onto my bed."));
         // Out of range is never supported.
         assert!(!quote_supported(18, 119, 999, "lamp feet"));
+        // James 1:5, 2026-11-08: only the first clause was said, in two
+        // batches ("...most of us we lack wisdom"); a quarter of its content
+        // words was too much to ask for that.
+        assert!(quote_supported(58, 1, 5, "I realized that most of us we lack wisdom."));
+        assert!(quote_supported(58, 1, 5, "And I need to pray to God to give me wisdom. Where is it?"));
+        // Words with nothing to do with the verse still do not support it.
+        assert!(!quote_supported(58, 1, 5, "We had a wonderful time in the house today."));
     }
 
     #[test]
