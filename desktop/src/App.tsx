@@ -1288,11 +1288,23 @@ export default function App() {
       // Model loading happens inside start_listening; start the stall clock after it.
       healthRef.current.aliveAt = Date.now();
       setListening(true);
+      toast.dismiss("listen-start");
       setInputLost(null);
       if (r === "already") setMicStatus("Already listening.");
       else setMicStatus(continueDir ? "Listening · continuing the same service recording." : "Listening · recording a new service.");
     } catch (e: any) {
-      setMicStatus(String(e).replace(/^Error:\s*/, ""));
+      // A button that does nothing is the worst answer: say why in a toast
+      // (which also goes to the log), not only in the gray status line.
+      const why = String(e).replace(/^Error:\s*/, "");
+      const noModel = why.startsWith("Model not downloaded");
+      const msg = noModel ? "The speech model is not on this computer yet. In Settings, under Speech model, press Load." : why;
+      setMicStatus(msg);
+      logEvent("error", "listen did not start (model " + model + "): " + why);
+      toast.error("Listen did not start. " + msg, {
+        id: "listen-start",
+        duration: 20000,
+        action: { label: "Open Settings", onClick: () => setView("settings") },
+      });
     }
   }
 
