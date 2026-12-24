@@ -40,7 +40,10 @@
   const img = document.getElementById("img"), empty = document.getElementById("empty");
   const dot = document.getElementById("dot"), conn = document.getElementById("conn");
   const label = document.getElementById("label"), listen = document.getElementById("listen"), hold = document.getElementById("hold");
-  let v = 0, lastOk = 0;
+  // How long to wait for an answer. The app answers within 10 s even when
+  // nothing changed, so silence past this means the connection is gone.
+  const WAIT_MS = 14000, FRAME_MS = 8000;
+  let v = 0, ask = null, old = null;
   function show(info) {
     if (!info) return;
     label.textContent = info.label || "";
@@ -48,28 +51,52 @@
     listen.className = "chip" + (info.listening ? " on" : "");
     hold.hidden = !info.held;
   }
-  function loadFrame(n) {
-    const next = new Image();
-    next.onload = () => { img.src = next.src; empty.hidden = true; };
-    next.src = "/frame.jpg?v=" + n;
+  async function get(url, ms) {
+    const c = (ask = new AbortController());
+    const t = setTimeout(() => c.abort(), ms);
+    try {
+      const r = await fetch(url, { cache: "no-store", signal: c.signal });
+      if (!r.ok) throw new Error(r.status);
+      return url.startsWith("/wait") ? await r.json() : await r.blob();
+    } finally { clearTimeout(t); }
+  }
+  async function loadFrame(n) {
+    const b = await get("/frame.jpg?v=" + n, FRAME_MS);
+    if (!b.size) return;
+    const next = URL.createObjectURL(b);
+    img.src = next;
+    empty.hidden = true;
+    if (old) URL.revokeObjectURL(old);
+    old = next;
+  }
+  function state(ok) {
+    dot.className = ok ? "ok" : "bad";
+    conn.textContent = ok ? "live" : "reconnecting…";
+    img.style.opacity = ok ? "" : ".45";
   }
   async function loop() {
     for (;;) {
       try {
-        const r = await fetch("/wait?v=" + v, { cache: "no-store" });
-        const j = await r.json();
-        lastOk = Date.now();
-        if (j.v !== v) { v = j.v; if (v > 0) loadFrame(v); show(j.info); }
+        const j = await get("/wait?v=" + v, WAIT_MS);
+        if (j.v !== v) {
+          // The number moves on only once the picture is here, so a picture
+          // lost on the way is asked for again.
+          if (j.v > 0) await loadFrame(j.v);
+          v = j.v;
+          show(j.info);
+        }
+        state(true);
       } catch (e) {
-        await new Promise((r) => setTimeout(r, 2000));
+        state(false);
+        await new Promise((r) => setTimeout(r, 1000));
       }
     }
   }
-  setInterval(() => {
-    const ok = Date.now() - lastOk < 25000;
-    dot.className = ok ? "ok" : "bad";
-    conn.textContent = ok ? "live" : "reconnecting…";
-  }, 1000);
+  // Back from a locked screen or another Wi-Fi: drop the old connection,
+  // which may be dead without the phone knowing, and ask again now.
+  function refresh() { if (document.visibilityState === "visible" && ask) ask.abort(); }
+  document.addEventListener("visibilitychange", refresh);
+  window.addEventListener("online", refresh);
   // Keep the phone awake while watching (needs a tap on iPhone).
   let lock = null;
   async function wake() { try { if ("wakeLock" in navigator && !lock) { lock = await navigator.wakeLock.request("screen"); lock.addEventListener("release", () => (lock = null)); } } catch (e) {} }

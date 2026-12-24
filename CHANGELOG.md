@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Fixed
+
+- Phone view: the picture no longer freezes when another window covers the console on a Mac. It stayed on the old slide and still said "live". NDI output waited the same way and is fixed too.
+- Phone view: the page reconnects by itself after the phone was locked, the Wi-Fi dropped or the app restarted, asks again for a picture that did not arrive, and dims the picture while it is not connected. The app restarts the phone view's server if it stops.
+
 ## [0.5.2] - 2026-12-21
 
 ### Changed

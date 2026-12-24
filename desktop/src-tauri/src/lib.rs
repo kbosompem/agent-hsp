@@ -414,6 +414,11 @@ pub fn run() {
             if let Some(w) = app.get_webview_window(projector::LABEL) {
                 projector::keep_playing(&w);
             }
+            // The console draws the phone view and NDI pictures, and must keep
+            // doing so behind other windows.
+            if let Some(w) = app.get_webview_window("console") {
+                projector::keep_playing(&w);
+            }
             Ok(())
         })
         .on_window_event(|w, e| {

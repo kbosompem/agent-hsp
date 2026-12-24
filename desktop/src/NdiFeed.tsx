@@ -94,10 +94,13 @@ function LowerThird({ slide, theme }: { slide: Slide | null; theme: OutputTheme 
   );
 }
 
-async function settle(node: HTMLElement) {
-  await document.fonts.ready.catch(() => {});
-  await Promise.all(Array.from(node.querySelectorAll("img")).map((i) => i.decode().catch(() => {})));
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+/** Wait for fonts, pictures and layout, but never for long: a window that is
+ * covered or minimized gets no animation frames at all, and waiting for one
+ * froze the feed until the console was in front again. */
+export async function settle(node: HTMLElement) {
+  const atMost = (p: Promise<unknown>, ms: number) => Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
+  await atMost(Promise.all([document.fonts.ready, ...Array.from(node.querySelectorAll("img")).map((i) => i.decode().catch(() => {}))]), 1500);
+  await atMost(new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), 100);
 }
 
 /** Mount once in the console with the live slide and theme. */

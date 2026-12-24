@@ -37,7 +37,9 @@ fn build(app: &AppHandle) -> Result<WebviewWindow, String> {
 /// behind the console, or on a display that is off. The projector's motion
 /// background then sat on its first frame until someone clicked the projector.
 /// Turning off occlusion detection (WebKit SPI, checked before use) keeps the
-/// projector page "visible" so its muted video can always play.
+/// projector page "visible" so its muted video can always play. The console
+/// needs it too: a covered page gets no animation frames and slow timers,
+/// which froze the phone view.
 pub fn keep_playing(w: &WebviewWindow) {
     #[cfg(target_os = "macos")]
     let _ = w.with_webview(|pw| unsafe {
