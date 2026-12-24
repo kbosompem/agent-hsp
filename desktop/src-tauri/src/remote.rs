@@ -5,7 +5,7 @@
 //! it here (`remote_frame`), with a little JSON about it (reference,
 //! listening, hold). Phones load `/`, which shows `/frame.jpg` and asks
 //! `/wait?v=N`; that answer comes back as soon as the picture changes (or
-//! after 20 s), so a change reaches the phone in well under a second without
+//! after 10 s), so a change reaches the phone in well under a second without
 //! the phone polling hard.
 
 use serde::Serialize;
@@ -13,12 +13,13 @@ use std::io::Cursor;
 use std::net::{IpAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::State;
 use tiny_http::{Header, Response, Server};
 
 const PORTS: std::ops::RangeInclusive<u16> = 4747..=4757;
-const WAIT: Duration = Duration::from_secs(20);
+/// Shorter than the page's own limit (14 s in remote.html).
+const WAIT: Duration = Duration::from_secs(10);
 const PAGE: &str = include_str!("remote.html");
 
 #[derive(Default)]
@@ -32,6 +33,9 @@ struct Running {
     server: Arc<Server>,
     port: u16,
     stop: Arc<AtomicBool>,
+    /// The server stopped by itself: tiny_http gives up for good after one
+    /// failed accept.
+    dead: Arc<AtomicBool>,
 }
 
 impl Drop for Running {
@@ -68,6 +72,13 @@ fn lan_ip() -> Option<IpAddr> {
     s.local_addr().ok().map(|a| a.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
 }
 
+/// The next picture's number: a clock time, so numbers from before the app
+/// restarted never match new ones and a phone left open sees the change.
+fn next_version(last: u64) -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    now.max(last + 1)
+}
+
 fn header(k: &str, v: &str) -> Header {
     Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("ascii header")
 }
@@ -99,7 +110,7 @@ fn serve(server: Arc<Server>, stop: Arc<AtomicBool>, latest: Arc<(Mutex<Latest>,
                     let (lock, cv) = &*latest;
                     let mut g = lock.lock().unwrap();
                     let deadline = Instant::now() + WAIT;
-                    while g.version <= since && Instant::now() < deadline {
+                    while g.version == since && Instant::now() < deadline {
                         let left = deadline.saturating_duration_since(Instant::now());
                         g = cv.wait_timeout(g, left).unwrap().0;
                     }
@@ -116,11 +127,12 @@ fn serve(server: Arc<Server>, stop: Arc<AtomicBool>, latest: Arc<(Mutex<Latest>,
 
 fn status(st: &RemoteState) -> RemoteStatus {
     let run = st.running.lock().unwrap();
+    let run = run.as_ref().filter(|r| !r.dead.load(Ordering::SeqCst));
     let watching = st.epoch.lock().unwrap().map_or(false, |e| {
         let seen = st.seen_ms.load(Ordering::Relaxed);
         seen > 0 && (e.elapsed().as_millis() as u64).saturating_sub(seen) < 30_000
     });
-    match run.as_ref() {
+    match run {
         Some(r) => RemoteStatus {
             running: true,
             url: Some(format!("http://{}:{}", lan_ip().map(|i| i.to_string()).unwrap_or_else(|| "localhost".into()), r.port)),
@@ -145,6 +157,10 @@ pub fn remote_configure(state: State<'_, RemoteState>, enabled: bool) -> RemoteS
         drop(run);
         return status(&state);
     }
+    if run.as_ref().is_some_and(|r| r.dead.load(Ordering::SeqCst)) {
+        crate::log::write("ERROR", "Phone view server stopped; starting it again");
+        *run = None;
+    }
     if run.is_none() {
         let epoch = *state.epoch.lock().unwrap().get_or_insert_with(Instant::now);
         let mut last_err = String::new();
@@ -154,9 +170,14 @@ pub fn remote_configure(state: State<'_, RemoteState>, enabled: bool) -> RemoteS
                     let server = Arc::new(s);
                     let stop = Arc::new(AtomicBool::new(false));
                     let (sv, sp, lt, seen) = (server.clone(), stop.clone(), state.latest.clone(), state.seen_ms.clone());
-                    std::thread::spawn(move || serve(sv, sp, lt, seen, epoch));
+                    let dead = Arc::new(AtomicBool::new(false));
+                    let over = dead.clone();
+                    std::thread::spawn(move || {
+                        serve(sv, sp, lt, seen, epoch);
+                        over.store(true, Ordering::SeqCst);
+                    });
                     crate::log::info(&format!("Phone view on port {}", port));
-                    *run = Some(Running { server, port, stop });
+                    *run = Some(Running { server, port, stop, dead });
                     break;
                 }
                 Err(e) => last_err = e.to_string(),
@@ -185,7 +206,7 @@ pub fn remote_frame(state: State<'_, RemoteState>, request: tauri::ipc::Request<
     let info = if serde_json::from_str::<serde_json::Value>(&info).is_ok() { info } else { String::new() };
     let (lock, cv) = &*state.latest;
     let mut g = lock.lock().unwrap();
-    g.version += 1;
+    g.version = next_version(g.version);
     g.jpeg = Arc::new(body.clone());
     g.info = info;
     cv.notify_all();
@@ -226,7 +247,20 @@ mod tests {
         let mut jpeg = vec![];
         ureq::get(&format!("{}/frame.jpg", base)).call().unwrap().into_reader().read_to_end(&mut jpeg).unwrap();
         assert_eq!(jpeg, vec![0xff, 0xd8, 0xff, 0xd9]);
+        // A phone left open across an app restart holds a number this run
+        // never gave out: it is answered at once, not after the wait.
+        let t = Instant::now();
+        let again = ureq::get(&format!("{}/wait?v=999", base)).call().unwrap().into_string().unwrap();
+        assert!(again.contains("\"v\":1") && t.elapsed() < Duration::from_secs(2), "{}", again);
         stop.store(true, Ordering::SeqCst);
         server.unblock();
+    }
+
+    #[test]
+    fn picture_numbers_always_grow_and_do_not_restart() {
+        let a = next_version(0);
+        assert!(a > 1_000_000);
+        assert!(next_version(a) > a);
+        assert_eq!(next_version(u64::MAX - 1), u64::MAX);
     }
 }

@@ -91,7 +91,7 @@ The theme travels separately. The console sends an `output-theme` event straight
 ### Phone view (`src-tauri/src/remote.rs`, `remote.html`, `src/PhoneFeed.tsx`)
 
 - `PhoneFeed` draws the live slide offscreen at 1280×720 on each change (slide, look, listening, Hold) with modern-screenshot (`domToJpeg`) and sends the JPEG to `remote_frame` as a raw IPC body, with a small JSON description in the `x-info` header.
-- `remote.rs` runs a tiny_http server on 0.0.0.0, port 4747 (or the next free one to 4757). `/` is `remote.html` (built in); `/frame.jpg` is the latest picture; `/wait?v=N` is a long poll that answers as soon as the version passes N, or after 20 s. Each request gets its own thread. Watch-only: nothing a phone sends changes the app.
+- `remote.rs` runs a tiny_http server on 0.0.0.0, port 4747 (or the next free one to 4757). `/` is `remote.html` (built in); `/frame.jpg` is the latest picture; `/wait?v=N` is a long poll that answers as soon as the version passes N, or after 10 s; versions are clock times, so they never repeat across app restarts. The page gives up on a silent connection after 14 s, dims the picture and reconnects. The console asks `remote_configure` every 5 s, which restarts the server if it died. The console's occlusion detection is off (`projector::keep_playing`) because a covered page gets no animation frames to draw with. Each request gets its own thread. Watch-only: nothing a phone sends changes the app.
 
 ### NDI® output (`src-tauri/src/ndi.rs`, `src/NdiFeed.tsx`)
 

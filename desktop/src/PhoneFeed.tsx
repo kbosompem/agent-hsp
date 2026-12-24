@@ -5,6 +5,8 @@
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { domToJpeg } from "modern-screenshot";
+import { logEvent } from "./lib/log";
+import { settle } from "./NdiFeed";
 import SlideView, { OutputTheme, Slide } from "./SlideView";
 
 export type PhoneStatus = { running: boolean; url: string | null; error: string | null; watching: boolean };
@@ -12,6 +14,17 @@ export type PhoneStatus = { running: boolean; url: string | null; error: string 
 const KEY = "hsp-phone";
 const W = 1280;
 const H = 720;
+/** A drawing that takes longer than this is given up and tried again. */
+const DRAW_MS = 8000;
+const RETRY_MS = 2000;
+
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let t = 0;
+  const late = new Promise<never>((_, no) => {
+    t = window.setTimeout(() => no(new Error("took longer than " + ms / 1000 + " s")), ms);
+  });
+  return Promise.race([p, late]).finally(() => window.clearTimeout(t));
+}
 
 let state: { enabled: boolean; status: PhoneStatus | null } = {
   enabled: (() => {
@@ -58,6 +71,8 @@ export default function PhoneFeed({ slide, theme, listening, held }: { slide: Sl
   const node = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
   const again = useRef(false);
+  const failed = useRef(false);
+  const redraw = useRef<() => Promise<void>>(async () => {});
   // The newest values, for a redraw queued while one was running.
   const info = useRef("");
   info.current = JSON.stringify({ label: label(slide), kind: slide?.kind ?? null, listening, held });
@@ -73,7 +88,8 @@ export default function PhoneFeed({ slide, theme, listening, held }: { slide: Sl
       }).catch(() => {});
     ask("remote_configure", { enabled });
     if (!enabled) return;
-    const t = window.setInterval(() => ask("remote_status"), 5000);
+    // Configure, not just status: it starts the server again if it has died.
+    const t = window.setInterval(() => ask("remote_configure", { enabled: true }), 5000);
     return () => {
       alive = false;
       window.clearInterval(t);
@@ -82,6 +98,8 @@ export default function PhoneFeed({ slide, theme, listening, held }: { slide: Sl
 
   useEffect(() => {
     if (!enabled) return;
+    let retry = 0;
+    let gone = false;
     const draw = async () => {
       if (busy.current) {
         again.current = true;
@@ -93,20 +111,28 @@ export default function PhoneFeed({ slide, theme, listening, held }: { slide: Sl
           again.current = false;
           const n = node.current;
           if (!n) break;
-          await document.fonts.ready.catch(() => {});
-          await Promise.all(Array.from(n.querySelectorAll("img")).map((i) => i.decode().catch(() => {})));
-          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-          const url = await domToJpeg(n, { width: W, height: H, scale: 1, quality: 0.8 });
+          await settle(n);
+          const url = await within(domToJpeg(n, { width: W, height: H, scale: 1, quality: 0.8 }), DRAW_MS);
           const bytes = Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0));
           await invoke("remote_frame", bytes, { headers: { "x-info": encodeURIComponent(info.current) } });
         } while (again.current);
+        failed.current = false;
       } catch (e) {
-        console.error("phone view", e);
+        // Once per run of failures, so a slide that cannot be drawn does not fill the log.
+        if (!failed.current) logEvent("error", "phone view: " + String(e));
+        failed.current = true;
+        // A newer slide may have replaced the one this draw was for.
+        if (!gone || again.current) retry = window.setTimeout(() => void redraw.current(), RETRY_MS);
       } finally {
         busy.current = false;
       }
     };
+    redraw.current = draw;
     void draw();
+    return () => {
+      gone = true;
+      window.clearTimeout(retry);
+    };
   }, [enabled, slide, theme, listening, held]);
 
   if (!enabled) return null;
